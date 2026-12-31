@@ -21,4 +21,14 @@
     <string name="qs_tile_config_title">Quick Settings Tile</string>
     <string name="app_lock_prompt_title">Unlock HabitGrid</string>
     <string name="app_lock_prompt_subtitle">Verify your identity to view your habits</string>
+    <string name="share_add_to_task_label">Add to HabitGrid Task</string>
+    <string name="shortcut_new_task_short">New Task</string>
+    <string name="shortcut_new_task_long">Create a new task</string>
+    <string name="shortcut_new_habit_short">New Habit</string>
+    <string name="shortcut_new_habit_long">Create a new habit</string>
+    <string name="shortcut_stats_short">Stats</string>
+    <string name="shortcut_stats_long">Open HabitGrid Stats</string>
+    <string name="feature_tasks">Tasks</string>
+    <string name="feature_habits">Habits</string>
+    <string name="feature_stats">Stats</string>
 </resources>

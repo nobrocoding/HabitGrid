@@ -1,55 +1,12 @@
 package com.example.domain
 
-import com.example.data.local.HabitEntity
-import com.example.data.local.HabitExceptionEntity
-import com.example.data.local.HabitWithLogs
-import com.example.data.local.PlanBlockEntity
 import com.example.data.local.TaskEntity
 import com.example.data.local.TaskListEntity
+import com.example.data.local.formatTaskMinutes
 import java.time.DayOfWeek
 import java.time.LocalDate
-import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-
-sealed interface TimelineNode {
-    val sortStartMinutes: Int
-
-    data class BlockNode(val block: PlanBlockEntity) : TimelineNode {
-        override val sortStartMinutes: Int get() = block.startMinutes
-    }
-
-    data class HabitNode(
-        val habitWithLogs: HabitWithLogs,
-        val startMinutes: Int,
-        val durationMinutes: Int,
-        val isCompletedToday: Boolean
-    ) : TimelineNode {
-        override val sortStartMinutes: Int get() = startMinutes
-        val endMinutes: Int get() = (startMinutes + durationMinutes).coerceAtMost(24 * 60)
-    }
-
-    data class WindDownNode(
-        val startMinutes: Int,
-        val label: String = "Wind down"
-    ) : TimelineNode {
-        override val sortStartMinutes: Int get() = startMinutes
-    }
-
-    data class NowMarker(
-        val minutesOfDay: Int
-    ) : TimelineNode {
-        override val sortStartMinutes: Int get() = minutesOfDay
-    }
-
-    data class GapSlot(
-        val startMinutes: Int,
-        val endMinutes: Int
-    ) : TimelineNode {
-        override val sortStartMinutes: Int get() = startMinutes
-        val durationMinutes: Int get() = (endMinutes - startMinutes).coerceAtLeast(0)
-    }
-}
 
 data class TaskListGroup(
     val list: TaskListEntity,
@@ -75,8 +32,6 @@ data class AllTasksBuckets(
 
 object PlanAndTasksDomain {
 
-    const val MIN_GAP_MINUTES = 30
-    const val DEFAULT_HABIT_BLOCK_DURATION = 30
     private val shortDateFormatter = DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())
     private val weekdayHeaderFormatter = DateTimeFormatter.ofPattern("EEE, MMM d", Locale.getDefault())
 
@@ -90,122 +45,7 @@ object PlanAndTasksDomain {
     fun formatShortDate(date: LocalDate): String = date.format(shortDateFormatter)
 
     fun formatMinutesOfDay(minutesFromMidnight: Int): String =
-        PlanBlockEntity.formatMinutes(minutesFromMidnight)
-
-    fun formatGapDuration(minutes: Int): String {
-        val safe = minutes.coerceAtLeast(0)
-        val h = safe / 60
-        val m = safe % 60
-        return when {
-            h > 0 && m > 0 -> "${h}h ${m}m gap"
-            h > 0 -> "${h}h gap"
-            else -> "${m}m gap"
-        }
-    }
-
-    /**
-     * Builds the vertical dashed timeline for [date], combining scheduled habits, local/synced
-     * [planBlocks], optional [windDownHour]/[windDownMinute] anchor, free-time gap slots
-     * (>= [MIN_GAP_MINUTES]), and a live [TimelineNode.NowMarker] when viewing [today].
-     */
-    fun buildDayTimeline(
-        date: LocalDate,
-        today: LocalDate,
-        nowTime: LocalTime,
-        habitsWithLogs: List<HabitWithLogs>,
-        planBlocks: List<PlanBlockEntity>,
-        exceptions: List<HabitExceptionEntity>,
-        vacationModeEnabled: Boolean,
-        vacationSinceEpochDay: Long?,
-        windDownEnabled: Boolean,
-        windDownHour: Int,
-        windDownMinute: Int
-    ): List<TimelineNode> {
-        val epoch = date.toEpochDay()
-        val habitNodes = habitsWithLogs
-            .asSequence()
-            .filter { !it.habit.isArchived && it.habit.hasScheduledTime }
-            .filter { it.habit.isScheduledOnDate(date) }
-            .filter { !it.habit.isPausedOn(date, vacationModeEnabled, vacationSinceEpochDay) }
-            .filter { !ExceptionResolver.isCoveredByException(it.habit, date, exceptions) }
-            .map { hwl ->
-                val h = hwl.habit
-                val startMin = (h.scheduledHour ?: 9).coerceIn(0, 23) * 60 + (h.scheduledMinute ?: 0).coerceIn(0, 59)
-                val log = hwl.logs.firstOrNull { it.epochDay == epoch }
-                val done = StreakCalculator.isSatisfiedOnDate(h, date, log, today)
-                TimelineNode.HabitNode(
-                    habitWithLogs = hwl,
-                    startMinutes = startMin,
-                    durationMinutes = DEFAULT_HABIT_BLOCK_DURATION,
-                    isCompletedToday = done
-                )
-            }
-            .toList()
-
-        val blockNodes = planBlocks
-            .asSequence()
-            .filter { it.epochDay == epoch && it.externalEventId.isNullOrBlank() }
-            .map { TimelineNode.BlockNode(it) }
-            .toList()
-
-        val scheduledItems = mutableListOf<Triple<Int, Int, TimelineNode>>()
-        habitNodes.forEach { scheduledItems.add(Triple(it.startMinutes, it.endMinutes, it)) }
-        blockNodes.forEach { scheduledItems.add(Triple(it.block.startMinutes, it.block.endMinutes, it)) }
-
-        if (windDownEnabled) {
-            val windDownMin = windDownHour.coerceIn(0, 23) * 60 + windDownMinute.coerceIn(0, 59)
-            val alreadyHasWindDown = blockNodes.any { it.block.isWindDown }
-            if (!alreadyHasWindDown) {
-                scheduledItems.add(Triple(windDownMin, (windDownMin + 30).coerceAtMost(24 * 60), TimelineNode.WindDownNode(windDownMin)))
-            }
-        }
-
-        scheduledItems.sortWith(compareBy<Triple<Int, Int, TimelineNode>> { it.first }.thenBy { it.second })
-
-        val nowMinutes = if (date == today) nowTime.hour * 60 + nowTime.minute else null
-        val result = mutableListOf<TimelineNode>()
-
-        if (scheduledItems.isEmpty()) {
-            val startGap = if (nowMinutes != null) ((nowMinutes + 14) / 15 * 15).coerceIn(0, 23 * 60) else 9 * 60
-            if (nowMinutes != null) result.add(TimelineNode.NowMarker(nowMinutes))
-            if (22 * 60 - startGap >= MIN_GAP_MINUTES) {
-                result.add(TimelineNode.GapSlot(startGap, 22 * 60))
-            }
-            return result
-        }
-
-        var prevEnd: Int? = null
-        var insertedNow = false
-
-        for ((start, end, node) in scheduledItems) {
-            if (prevEnd != null && start - prevEnd >= MIN_GAP_MINUTES) {
-                if (nowMinutes != null && !insertedNow && nowMinutes in prevEnd..start) {
-                    if (nowMinutes - prevEnd >= MIN_GAP_MINUTES) {
-                        result.add(TimelineNode.GapSlot(prevEnd, nowMinutes))
-                    }
-                    result.add(TimelineNode.NowMarker(nowMinutes))
-                    insertedNow = true
-                    if (start - nowMinutes >= MIN_GAP_MINUTES) {
-                        result.add(TimelineNode.GapSlot(nowMinutes, start))
-                    }
-                } else {
-                    result.add(TimelineNode.GapSlot(prevEnd, start))
-                }
-            } else if (nowMinutes != null && !insertedNow && nowMinutes < start) {
-                result.add(TimelineNode.NowMarker(nowMinutes))
-                insertedNow = true
-            }
-
-            result.add(node)
-            prevEnd = maxOf(prevEnd ?: end, end)
-        }
-
-        if (nowMinutes != null && !insertedNow) {
-            result.add(TimelineNode.NowMarker(nowMinutes))
-        }
-
-        return result
-    }
+        formatTaskMinutes(minutesFromMidnight)
 
     /**
      * Per-record `updatedAtMillis` last-write-wins merge for conflict-free local task merging.

@@ -10,7 +10,6 @@ data class HabitBackupPayload(
     val logs: List<BackupLog> = emptyList(),
     val coinTransactions: List<BackupCoinTransaction> = emptyList(),
     val exceptions: List<BackupException> = emptyList(),
-    val planBlocks: List<BackupPlanBlock> = emptyList(),
     val taskLists: List<BackupTaskList> = emptyList(),
     val tasks: List<BackupTask> = emptyList(),
     val preferences: BackupPreferences? = null,
@@ -31,7 +30,9 @@ data class BackupPreferences(
     val vacationModeEnabled: Boolean? = null,
     val aiSelectedModelId: String? = null,
     val customUnits: List<String> = emptyList(),
-    val quickSettingsTileHabitIds: List<Long> = emptyList()
+    val quickSettingsTileHabitIds: List<Long> = emptyList(),
+    val tasksFeatureEnabled: Boolean? = null,
+    val assistantShortcutsEnabled: Boolean? = null
 )
 
 @Serializable
@@ -96,23 +97,6 @@ data class BackupException(
     val appliesToAllActive: Boolean = true,
     val habitIds: List<Long> = emptyList(),
     val createdAtMillis: Long = 0L
-)
-
-@Serializable
-data class BackupPlanBlock(
-    val id: Long = 0L,
-    val title: String,
-    val notes: String = "",
-    val isoDate: String,
-    val startMinutes: Int,
-    val durationMinutes: Int = 30,
-    val colorArgb: Long = 0xFF3B82F6L,
-    val iconKey: String = "schedule",
-    val isCompleted: Boolean = false,
-    val isWindDown: Boolean = false,
-    val sourceHabitId: Long? = null,
-    val sourceTaskId: Long? = null,
-    val updatedAtMillis: Long = 0L
 )
 
 @Serializable

@@ -27,7 +27,6 @@ import com.example.data.local.SeedPalette
 import com.example.data.local.ThemeMode
 import com.example.data.local.TrackingType
 import com.example.data.local.AppLockTimeout
-import com.example.data.local.PlanBlockEntity
 import com.example.data.local.TaskEntity
 import com.example.data.local.TaskListEntity
 import com.example.data.local.UserPreferences
@@ -1100,13 +1099,6 @@ class HabitViewModel(
         }
     }
 
-    val planBlocks: StateFlow<List<PlanBlockEntity>> = repository.planBlocks
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = emptyList()
-        )
-
     val taskLists: StateFlow<List<TaskListEntity>> = repository.taskLists
         .stateIn(
             scope = viewModelScope,
@@ -1121,28 +1113,51 @@ class HabitViewModel(
             initialValue = emptyList()
         )
 
-    fun savePlanBlock(block: PlanBlockEntity) {
-        viewModelScope.launch {
-            repository.upsertPlanBlock(block)
-        }
-    }
-
-    fun togglePlanBlockCompleted(blockId: Long) {
-        viewModelScope.launch {
-            repository.togglePlanBlockCompleted(blockId)
-        }
-    }
-
-    fun deletePlanBlock(blockId: Long) {
-        viewModelScope.launch {
-            repository.deletePlanBlock(blockId)
-            _snackbarEvents.emit("Time block removed")
-        }
-    }
-
     fun saveTask(task: TaskEntity) {
         viewModelScope.launch {
             repository.upsertTask(task)
+        }
+    }
+
+    suspend fun createQuickTask(
+        title: String,
+        notes: String = "",
+        dueEpochDay: Long? = null,
+        dueMinutes: Int? = null
+    ): Long {
+        val defaultList = repository.ensureDefaultTaskList()
+        return repository.upsertTask(
+            TaskEntity(
+                listId = defaultList.id,
+                title = title.trim(),
+                notes = notes.trim(),
+                dueEpochDay = dueEpochDay,
+                dueMinutes = dueMinutes
+            )
+        )
+    }
+
+    fun deleteTaskSilently(taskId: Long) {
+        viewModelScope.launch {
+            repository.softDeleteTask(taskId)
+        }
+    }
+
+    fun reorderHabits(orderedIds: List<Long>) {
+        viewModelScope.launch {
+            repository.reorderHabits(orderedIds)
+        }
+    }
+
+    fun setTasksFeatureEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setTasksFeatureEnabled(enabled)
+        }
+    }
+
+    fun setAssistantShortcutsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setAssistantShortcutsEnabled(enabled)
         }
     }
 
@@ -1159,24 +1174,6 @@ class HabitViewModel(
         viewModelScope.launch {
             repository.softDeleteTask(taskId)
             _snackbarEvents.emit("Task deleted")
-        }
-    }
-
-    fun scheduleTaskOnPlan(
-        task: TaskEntity,
-        epochDay: Long,
-        startMinutes: Int,
-        durationMinutes: Int = 30
-    ) {
-        viewModelScope.launch {
-            repository.scheduleTaskOnPlan(task, epochDay, startMinutes, durationMinutes)
-            _snackbarEvents.emit("Scheduled \"${task.title}\" on Plan")
-        }
-    }
-
-    fun setWindDownConfig(enabled: Boolean, hour: Int, minute: Int) {
-        viewModelScope.launch {
-            preferencesRepository.setWindDownConfig(enabled, hour, minute)
         }
     }
 

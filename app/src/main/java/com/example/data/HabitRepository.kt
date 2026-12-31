@@ -5,7 +5,6 @@ import com.example.data.local.BackupCoinTransaction
 import com.example.data.local.BackupException
 import com.example.data.local.BackupHabit
 import com.example.data.local.BackupLog
-import com.example.data.local.BackupPlanBlock
 import com.example.data.local.BackupPreferences
 import com.example.data.local.BackupTask
 import com.example.data.local.BackupTaskList
@@ -17,7 +16,6 @@ import com.example.data.local.HabitExceptionEntity
 import com.example.data.local.HabitLogEntity
 import com.example.data.local.HabitPolarity
 import com.example.data.local.HabitWithLogs
-import com.example.data.local.PlanBlockEntity
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.ReviveCoinTransactionEntity
 import com.example.data.local.SampleDataSeeder
@@ -57,7 +55,6 @@ data class BackupPreview(
     val exportedAtIso: String,
     val version: Int,
     val exceptionCount: Int = 0,
-    val planBlockCount: Int = 0,
     val taskCount: Int = 0
 )
 
@@ -76,7 +73,6 @@ class HabitRepository(
     val coinBalance: Flow<Int> = dao.observeCoinBalance()
     val coinTransactions: Flow<List<ReviveCoinTransactionEntity>> = dao.observeCoinTransactions()
     val exceptions: Flow<List<HabitExceptionEntity>> = dao.observeAllExceptions()
-    val planBlocks: Flow<List<PlanBlockEntity>> = dao.observeAllPlanBlocks()
     val taskLists: Flow<List<TaskListEntity>> = dao.observeAllTaskLists()
     val activeTasks: Flow<List<TaskEntity>> = dao.observeActiveTasks()
 
@@ -89,34 +85,6 @@ class HabitRepository(
         val newList = TaskListEntity(name = "My Tasks", isDefault = true, sortOrder = 0)
         val id = dao.insertTaskList(newList)
         return newList.copy(id = id)
-    }
-
-    suspend fun upsertPlanBlock(block: PlanBlockEntity): Long {
-        val stamped = block.copy(
-            title = block.title.trim().ifBlank { "Time Block" },
-            notes = block.notes.trim(),
-            durationMinutes = block.durationMinutes.coerceIn(15, 720),
-            startMinutes = block.startMinutes.coerceIn(0, 23 * 60 + 59),
-            updatedAtMillis = System.currentTimeMillis()
-        )
-        val savedId = if (stamped.id == 0L) {
-            dao.insertPlanBlock(stamped)
-        } else {
-            dao.updatePlanBlock(stamped)
-            stamped.id
-        }
-        return savedId
-    }
-
-    suspend fun togglePlanBlockCompleted(blockId: Long): Boolean? {
-        val existing = dao.getPlanBlockById(blockId) ?: return null
-        val next = !existing.isCompleted
-        dao.updatePlanBlock(existing.copy(isCompleted = next, updatedAtMillis = System.currentTimeMillis()))
-        return next
-    }
-
-    suspend fun deletePlanBlock(blockId: Long) {
-        dao.deletePlanBlockById(blockId)
     }
 
     suspend fun upsertTaskList(list: TaskListEntity): Long {
@@ -168,34 +136,6 @@ class HabitRepository(
     suspend fun restoreTask(taskId: Long) {
         val existing = dao.getTaskById(taskId) ?: return
         dao.updateTask(existing.copy(isDeleted = false, updatedAtMillis = System.currentTimeMillis()))
-    }
-
-    suspend fun scheduleTaskOnPlan(
-        task: TaskEntity,
-        epochDay: Long,
-        startMinutes: Int,
-        durationMinutes: Int = 30,
-        colorArgb: Long = 0xFF3B82F6L
-    ): Long {
-        val updatedTask = task.copy(
-            dueEpochDay = epochDay,
-            dueMinutes = startMinutes,
-            updatedAtMillis = System.currentTimeMillis()
-        )
-        dao.updateTask(updatedTask)
-        return upsertPlanBlock(
-            PlanBlockEntity(
-                title = task.title,
-                notes = task.notes,
-                epochDay = epochDay,
-                startMinutes = startMinutes,
-                durationMinutes = durationMinutes.coerceIn(15, 720),
-                colorArgb = colorArgb,
-                iconKey = "task",
-                isCompleted = task.isCompleted,
-                sourceTaskId = task.id
-            )
-        )
     }
 
     suspend fun addException(
@@ -434,6 +374,12 @@ class HabitRepository(
         onDataMutated()
     }
 
+    suspend fun reorderHabits(orderedIds: List<Long>) {
+        if (orderedIds.isEmpty()) return
+        dao.reorderHabits(orderedIds)
+        onDataMutated()
+    }
+
     /**
      * Toggles today's binary log. Returns a [CoinRewardEvent] if a new 30-day milestone coin was awarded.
      */
@@ -662,7 +608,6 @@ class HabitRepository(
         val logs = dao.getAllLogs()
         val txs = dao.getAllCoinTransactions()
         val exceptionsList = dao.getAllExceptions()
-        val localPlanBlocks = dao.getAllPlanBlocks().filter { it.externalEventId.isNullOrBlank() }
         val localTaskLists = dao.getAllTaskLists()
         val localTasks = dao.getAllTasksIncludingDeleted().filter { !it.isDeleted }
         val prefs = preferencesRepository.getPreferences()
@@ -738,23 +683,6 @@ class HabitRepository(
                     createdAtMillis = ex.createdAtMillis
                 )
             },
-            planBlocks = localPlanBlocks.map { b ->
-                BackupPlanBlock(
-                    id = b.id,
-                    title = b.title,
-                    notes = b.notes,
-                    isoDate = LocalDate.ofEpochDay(b.epochDay).toString(),
-                    startMinutes = b.startMinutes,
-                    durationMinutes = b.durationMinutes,
-                    colorArgb = b.colorArgb,
-                    iconKey = b.iconKey,
-                    isCompleted = b.isCompleted,
-                    isWindDown = b.isWindDown,
-                    sourceHabitId = b.sourceHabitId,
-                    sourceTaskId = b.sourceTaskId,
-                    updatedAtMillis = b.updatedAtMillis
-                )
-            },
             taskLists = localTaskLists.map { list ->
                 BackupTaskList(
                     id = list.id,
@@ -790,7 +718,9 @@ class HabitRepository(
                 vacationModeEnabled = prefs.vacationModeEnabled,
                 aiSelectedModelId = prefs.aiSelectedModelId,
                 customUnits = prefs.customUnits,
-                quickSettingsTileHabitIds = prefs.quickTileHabitIds
+                quickSettingsTileHabitIds = prefs.quickTileHabitIds,
+                tasksFeatureEnabled = prefs.tasksFeatureEnabled,
+                assistantShortcutsEnabled = prefs.assistantShortcutsEnabled
             ),
             exportedGeminiApiKey = optionalKey
         )
@@ -834,7 +764,6 @@ class HabitRepository(
                 exportedAtIso = payload.exportedAtIso,
                 version = payload.version,
                 exceptionCount = incomingExceptionPreview.size,
-                planBlockCount = payload.planBlocks.size,
                 taskCount = payload.tasks.size
             )
         }
@@ -956,25 +885,6 @@ class HabitRepository(
                     updatedAtMillis = bt.updatedAtMillis
                 )
             }
-            val incomingPlanBlocks = payload.planBlocks.mapNotNull { bb ->
-                val epoch = runCatching { LocalDate.parse(bb.isoDate).toEpochDay() }.getOrNull()
-                    ?: return@mapNotNull null
-                PlanBlockEntity(
-                    id = bb.id,
-                    title = bb.title.ifBlank { "Time Block" },
-                    notes = bb.notes,
-                    epochDay = epoch,
-                    startMinutes = bb.startMinutes.coerceIn(0, 23 * 60 + 59),
-                    durationMinutes = bb.durationMinutes.coerceIn(15, 720),
-                    colorArgb = bb.colorArgb,
-                    iconKey = bb.iconKey,
-                    isCompleted = bb.isCompleted,
-                    isWindDown = bb.isWindDown,
-                    sourceHabitId = bb.sourceHabitId?.takeIf { it in validHabitIds },
-                    sourceTaskId = bb.sourceTaskId,
-                    updatedAtMillis = bb.updatedAtMillis
-                )
-            }
 
             if (mode == ImportMode.REPLACE) {
                 val sanitizedHabits = HabitStackResolver.sanitizeStackLinks(incomingHabits)
@@ -983,7 +893,6 @@ class HabitRepository(
                     logs = incomingLogs,
                     transactions = incomingTxs,
                     exceptions = incomingExceptions,
-                    planBlocks = if (payload.planBlocks.isNotEmpty() || payload.version >= 9) incomingPlanBlocks else null,
                     taskLists = if (payload.taskLists.isNotEmpty() || payload.version >= 9) incomingTaskLists else null,
                     tasks = if (payload.tasks.isNotEmpty() || payload.version >= 9) incomingTasks else null
                 )
@@ -1123,30 +1032,11 @@ class HabitRepository(
                     }
                 }
 
-                val existingBlocks = dao.getAllPlanBlocks().toMutableList()
-                val existingBlockKeys = existingBlocks.map {
-                    Triple(it.title.trim().lowercase(), it.epochDay, it.startMinutes)
-                }.toSet()
-                var nextBlockId = (existingBlocks.maxOfOrNull { it.id } ?: 0L) + 1L
-                for (b in incomingPlanBlocks) {
-                    val key = Triple(b.title.trim().lowercase(), b.epochDay, b.startMinutes)
-                    if (key !in existingBlockKeys) {
-                        existingBlocks.add(
-                            b.copy(
-                                id = nextBlockId++,
-                                sourceHabitId = b.sourceHabitId?.let { idMap[it] },
-                                sourceTaskId = b.sourceTaskId?.let { taskIdMap[it] }
-                            )
-                        )
-                    }
-                }
-
                 dao.replaceAllData(
                     habits = sanitizedMerged,
                     logs = logMap.values.toList(),
                     transactions = mergedTxs,
                     exceptions = mergedExceptions,
-                    planBlocks = if (payload.planBlocks.isNotEmpty()) existingBlocks else null,
                     taskLists = if (payload.taskLists.isNotEmpty()) existingLists else null,
                     tasks = if (payload.tasks.isNotEmpty()) existingTasks else null
                 )

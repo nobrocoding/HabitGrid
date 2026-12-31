@@ -1,19 +1,14 @@
 package com.example
 
-import com.example.data.local.HabitEntity
-import com.example.data.local.HabitWithLogs
-import com.example.data.local.PlanBlockEntity
 import com.example.data.local.TaskEntity
 import com.example.data.local.TaskListEntity
 import com.example.domain.PlanAndTasksDomain
-import com.example.domain.TimelineNode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.DayOfWeek
 import java.time.LocalDate
-import java.time.LocalTime
 
 class PlanAndTasksDomainTest {
 
@@ -32,53 +27,6 @@ class PlanAndTasksDomainTest {
         val satWeek = PlanAndTasksDomain.weekDatesContaining(wed, DayOfWeek.SATURDAY)
         assertEquals(DayOfWeek.SATURDAY, satWeek.first().dayOfWeek)
         assertEquals(7, satWeek.size)
-    }
-
-    @Test
-    fun buildDayTimeline_combinesHabitsBlocksNowMarkerGapAndWindDown() {
-        val today = LocalDate.of(2026, 12, 31)
-        val epoch = today.toEpochDay()
-        val habit = HabitWithLogs(
-            habit = HabitEntity(
-                id = 10L,
-                name = "Morning Run",
-                scheduledHour = 7,
-                scheduledMinute = 0,
-                createdAtEpochDay = epoch - 5
-            ),
-            logs = emptyList()
-        )
-        val block = PlanBlockEntity(
-            id = 20L,
-            title = "Deep Work",
-            epochDay = epoch,
-            startMinutes = 10 * 60,
-            durationMinutes = 60
-        )
-
-        val nodes = PlanAndTasksDomain.buildDayTimeline(
-            date = today,
-            today = today,
-            nowTime = LocalTime.of(8, 30),
-            habitsWithLogs = listOf(habit),
-            planBlocks = listOf(block),
-            exceptions = emptyList(),
-            vacationModeEnabled = false,
-            vacationSinceEpochDay = null,
-            windDownEnabled = true,
-            windDownHour = 22,
-            windDownMinute = 0
-        )
-
-        assertTrue(nodes.any { it is TimelineNode.HabitNode })
-        assertTrue(nodes.any { it is TimelineNode.BlockNode })
-        assertTrue(nodes.any { it is TimelineNode.NowMarker })
-        assertTrue(nodes.any { it is TimelineNode.GapSlot })
-        assertTrue(nodes.any { it is TimelineNode.WindDownNode })
-
-        // Chronological ordering check
-        val starts = nodes.map { it.sortStartMinutes }
-        assertEquals(starts.sorted(), starts)
     }
 
     @Test
@@ -153,44 +101,5 @@ class PlanAndTasksDomainTest {
         assertEquals(0, searched.upcoming.size)
         assertEquals(0, searched.anytime.size)
         assertEquals(1, searched.completed.size)
-    }
-
-    @Test
-    fun buildTimelineNodes_excludesLegacyExternalCalendarBlocks() {
-        val date = LocalDate.of(2026, 12, 31)
-        val epoch = date.toEpochDay()
-        val legacyExternal = PlanBlockEntity(
-            id = 1L,
-            title = "Legacy Imported Event",
-            epochDay = epoch,
-            startMinutes = 9 * 60 + 30,
-            durationMinutes = 30,
-            externalCalendarId = "phone:42",
-            externalEventId = "phone_evt:100:12345"
-        )
-        val localBlock = PlanBlockEntity(
-            id = 2L,
-            title = "Focus Writing",
-            epochDay = epoch,
-            startMinutes = 11 * 60,
-            durationMinutes = 60
-        )
-
-        val nodes = PlanAndTasksDomain.buildTimelineNodes(
-            date = date,
-            today = date,
-            nowTime = java.time.LocalTime.of(8, 0),
-            habitsWithLogs = emptyList(),
-            planBlocks = listOf(legacyExternal, localBlock),
-            exceptions = emptyList(),
-            vacationModeEnabled = false,
-            vacationSinceEpochDay = null,
-            windDownEnabled = true,
-            windDownHour = 22,
-            windDownMinute = 0
-        )
-        val blockIds = nodes.filterIsInstance<TimelineNode.BlockNode>().map { it.block.id }
-        assertEquals(listOf(2L), blockIds)
-        assertTrue(nodes.any { it is TimelineNode.WindDownNode })
     }
 }

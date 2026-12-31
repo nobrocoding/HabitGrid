@@ -64,6 +64,16 @@ interface HabitDao {
     @Update
     suspend fun updateHabit(habit: HabitEntity)
 
+    @Query("UPDATE habits SET sortOrder = :sortOrder WHERE id = :habitId")
+    suspend fun updateHabitSortOrder(habitId: Long, sortOrder: Int)
+
+    @Transaction
+    suspend fun reorderHabits(orderedIds: List<Long>) {
+        orderedIds.forEachIndexed { index, id ->
+            updateHabitSortOrder(id, index)
+        }
+    }
+
     @Query("UPDATE habits SET highestRewardedMilestone = :milestone WHERE id = :habitId AND highestRewardedMilestone < :milestone")
     suspend fun updateHighestRewardedMilestone(habitId: Long, milestone: Int): Int
 
@@ -200,31 +210,6 @@ interface HabitDao {
     @Query("DELETE FROM habit_exceptions")
     suspend fun deleteAllExceptions()
 
-    // Plan Blocks (local time blocks)
-    @Query("SELECT * FROM plan_blocks ORDER BY epochDay ASC, startMinutes ASC, id ASC")
-    fun observeAllPlanBlocks(): Flow<List<PlanBlockEntity>>
-
-    @Query("SELECT * FROM plan_blocks ORDER BY epochDay ASC, startMinutes ASC, id ASC")
-    suspend fun getAllPlanBlocks(): List<PlanBlockEntity>
-
-    @Query("SELECT * FROM plan_blocks WHERE id = :id")
-    suspend fun getPlanBlockById(id: Long): PlanBlockEntity?
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertPlanBlock(block: PlanBlockEntity): Long
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertPlanBlocks(blocks: List<PlanBlockEntity>)
-
-    @Update
-    suspend fun updatePlanBlock(block: PlanBlockEntity)
-
-    @Query("DELETE FROM plan_blocks WHERE id = :id")
-    suspend fun deletePlanBlockById(id: Long)
-
-    @Query("DELETE FROM plan_blocks")
-    suspend fun deleteAllPlanBlocks()
-
     // Task Lists
     @Query("SELECT * FROM task_lists ORDER BY sortOrder ASC, id ASC")
     fun observeAllTaskLists(): Flow<List<TaskListEntity>>
@@ -284,7 +269,6 @@ interface HabitDao {
         logs: List<HabitLogEntity>,
         transactions: List<ReviveCoinTransactionEntity> = emptyList(),
         exceptions: List<HabitExceptionEntity> = emptyList(),
-        planBlocks: List<PlanBlockEntity>? = null,
         taskLists: List<TaskListEntity>? = null,
         tasks: List<TaskEntity>? = null
     ) {
@@ -296,10 +280,6 @@ interface HabitDao {
         if (logs.isNotEmpty()) upsertLogs(logs)
         if (transactions.isNotEmpty()) insertCoinTransactions(transactions)
         if (exceptions.isNotEmpty()) insertExceptions(exceptions)
-        if (planBlocks != null) {
-            deleteAllPlanBlocks()
-            if (planBlocks.isNotEmpty()) insertPlanBlocks(planBlocks)
-        }
         if (taskLists != null) {
             deleteAllTaskLists()
             if (taskLists.isNotEmpty()) insertTaskLists(taskLists)
@@ -316,7 +296,6 @@ interface HabitDao {
         deleteAllHabits()
         deleteAllCoinTransactions()
         deleteAllExceptions()
-        deleteAllPlanBlocks()
         deleteAllTasks()
         deleteAllTaskLists()
     }

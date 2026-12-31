@@ -155,6 +155,7 @@ fun HabitCard(
     exceptions: List<HabitExceptionEntity> = emptyList(),
     stackedAfterName: String? = null,
     isHighlighted: Boolean = false,
+    isDragging: Boolean = false,
     onResumeHabit: () -> Unit = {},
     onManageException: (HabitExceptionEntity) -> Unit = {},
     onClearTileNote: ((Long) -> Unit)? = null,
@@ -237,6 +238,7 @@ fun HabitCard(
 
     val highlightBorderColor by animateColorAsState(
         targetValue = when {
+            isDragging -> MaterialTheme.colorScheme.primary
             isHighlighted -> accent
             highContrast -> MaterialTheme.colorScheme.outline
             else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
@@ -245,6 +247,7 @@ fun HabitCard(
         label = "habit_card_highlight_border"
     )
     val borderWidth = when {
+        isDragging -> if (highContrast) 2.5.dp else 2.dp
         isHighlighted -> 2.dp
         highContrast -> 1.5.dp
         else -> 0.75.dp
@@ -254,7 +257,12 @@ fun HabitCard(
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.elevatedCardColors(containerColor = cardColor),
         elevation = CardDefaults.elevatedCardElevation(
-            defaultElevation = if (highContrast) 0.dp else if (isHighlighted) 4.dp else 0.5.dp,
+            defaultElevation = when {
+                highContrast -> 0.dp
+                isDragging -> 12.dp
+                isHighlighted -> 4.dp
+                else -> 0.5.dp
+            },
             pressedElevation = if (highContrast) 0.dp else 1.dp
         ),
         modifier = modifier

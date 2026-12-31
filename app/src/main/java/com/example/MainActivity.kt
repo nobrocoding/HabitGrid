@@ -15,7 +15,9 @@ import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -60,15 +62,14 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.draw.clipToBounds
-import com.example.data.local.PlanBlockEntity
 import com.example.data.local.TaskEntity
+import com.example.navigation.AppActionRouter
+import com.example.navigation.AppActionTarget
+import com.example.navigation.AppIntegrationManager
 import com.example.ui.components.AppTab
 import com.example.ui.components.FloatingBottomNavigationOverlay
-import com.example.ui.components.PlanBlockEditorSheet
-import com.example.ui.components.SlotTaskPickerSheet
 import com.example.ui.components.TaskEditorSheet
 import com.example.ui.components.rememberLiquidGlassBackdrop
-import com.example.ui.screens.PlanScreen
 import com.example.ui.screens.TasksScreen
 import com.example.ui.screens.WelcomeTourScreen
 import com.example.ui.theme.HabitGridTheme
@@ -105,7 +106,9 @@ class MainActivity : FragmentActivity() {
     }
 
     private data class DeepLinkRequest(val habitId: Long, val openAsSheet: Boolean, val nonce: Long)
+    private data class PendingAppAction(val target: AppActionTarget, val nonce: Long)
     private val pendingDeepLink = MutableStateFlow<DeepLinkRequest?>(null)
+    private val pendingAppAction = MutableStateFlow<PendingAppAction?>(null)
     private val foregroundEpoch = MutableStateFlow(0L)
     private var lastBackgroundedElapsedMs: Long = 0L
     private var isColdStartLockPending: Boolean = true
@@ -139,14 +142,59 @@ class MainActivity : FragmentActivity() {
         dispatchDeepLinkIntent(intent)
     }
 
+    /**
+     * Parses widget habit links, `habitgrid://` deep links, App Actions (BIIs), launcher shortcuts,
+     * and Android Share Sheet (`ACTION_SEND` `text/plain`) payloads.
+     *
+     * Quick adb test commands:
+     * - adb shell am start -a android.intent.action.VIEW -d "habitgrid://tasks/add?title=Buy%20milk&time=18:00"
+     * - adb shell am start -a android.intent.action.VIEW -d "habitgrid://tasks"
+     * - adb shell am start -a android.intent.action.VIEW -d "habitgrid://habits/new"
+     * - adb shell am start -a android.intent.action.VIEW -d "habitgrid://stats"
+     */
     private fun dispatchDeepLinkIntent(intent: Intent?) {
-        val habitId = intent?.getLongExtra(EXTRA_OPEN_HABIT_ID, -1L)?.takeIf { it > 0L } ?: return
-        val openAsSheet = intent.getBooleanExtra(EXTRA_OPEN_DETAIL_SHEET, false)
-        pendingDeepLink.value = DeepLinkRequest(
-            habitId = habitId,
-            openAsSheet = openAsSheet,
-            nonce = System.nanoTime()
-        )
+        if (intent == null) return
+
+        // 1. Existing widget / notification habit detail extra
+        val habitId = intent.getLongExtra(EXTRA_OPEN_HABIT_ID, -1L).takeIf { it > 0L }
+        if (habitId != null) {
+            val openAsSheet = intent.getBooleanExtra(EXTRA_OPEN_DETAIL_SHEET, false)
+            pendingDeepLink.value = DeepLinkRequest(
+                habitId = habitId,
+                openAsSheet = openAsSheet,
+                nonce = System.nanoTime()
+            )
+            return
+        }
+
+        // Prevent duplicate execution across rotation / configuration changes
+        if (intent.getBooleanExtra(EXTRA_APP_ACTION_CONSUMED, false)) return
+
+        // 2. Android Share Sheet -> "Add to HabitGrid Task"
+        if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+            val sharedSubject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
+            val target = AppActionRouter.parseSharedText(sharedText, sharedSubject) ?: return
+            intent.putExtra(EXTRA_APP_ACTION_CONSUMED, true)
+            pendingAppAction.value = PendingAppAction(target = target, nonce = System.nanoTime())
+            return
+        }
+
+        // 3. Custom scheme deep links / App Actions / Launcher shortcuts (`habitgrid://`)
+        val data = intent.data ?: return
+        if (intent.action == Intent.ACTION_VIEW && data.scheme.equals(AppActionRouter.SCHEME, ignoreCase = true)) {
+            val queryParams = runCatching {
+                data.queryParameterNames.associateWith { key -> data.getQueryParameter(key).orEmpty() }
+            }.getOrDefault(emptyMap())
+            val target = AppActionRouter.parseHabitGridUri(
+                scheme = data.scheme,
+                host = data.host,
+                path = data.path,
+                queryParams = queryParams
+            ) ?: return
+            intent.putExtra(EXTRA_APP_ACTION_CONSUMED, true)
+            pendingAppAction.value = PendingAppAction(target = target, nonce = System.nanoTime())
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -163,7 +211,6 @@ class MainActivity : FragmentActivity() {
             val dashboardState by viewModel.dashboardState.collectAsStateWithLifecycle()
             val aiInsightState by viewModel.aiInsightState.collectAsStateWithLifecycle()
             val upNextPrompt by viewModel.upNextPrompt.collectAsStateWithLifecycle()
-            val planBlocks by viewModel.planBlocks.collectAsStateWithLifecycle()
             val taskLists by viewModel.taskLists.collectAsStateWithLifecycle()
             val tasks by viewModel.tasks.collectAsStateWithLifecycle()
             val navController = rememberNavController()
@@ -171,15 +218,12 @@ class MainActivity : FragmentActivity() {
 
             val view = LocalView.current
             var activeTab by remember { mutableStateOf(AppTab.HABITS) }
-            var selectedPlanDate by remember { mutableStateOf(LocalDate.now()) }
-            var showPlanBlockSheet by remember { mutableStateOf(false) }
-            var editingPlanBlock by remember { mutableStateOf<PlanBlockEntity?>(null) }
-            var planSheetStartMinutes by remember { mutableIntStateOf(9 * 60) }
-            var planSheetDurationMinutes by remember { mutableIntStateOf(30) }
-            var slotTaskPickerTarget by remember { mutableStateOf<Pair<Int, Int>?>(null) }
             var showTaskEditorSheet by remember { mutableStateOf(false) }
             var editingTask by remember { mutableStateOf<TaskEntity?>(null) }
             var taskInitialDueEpoch by remember { mutableStateOf<Long?>(LocalDate.now().toEpochDay()) }
+            var taskInitialDueMinutes by remember { mutableStateOf<Int?>(null) }
+            var taskInitialTitle by remember { mutableStateOf("") }
+            var taskInitialNotes by remember { mutableStateOf("") }
             var showEditorSheet by remember { mutableStateOf(false) }
             var editingHabit by remember { mutableStateOf<HabitEntity?>(null) }
             var showSettingsSheet by remember { mutableStateOf(false) }
@@ -302,6 +346,22 @@ class MainActivity : FragmentActivity() {
             LaunchedEffect(Unit) {
                 viewModel.bindAppContext(applicationContext)
             }
+            // Keep Share Sheet alias and dynamic launcher shortcuts synced with Settings -> Features
+            LaunchedEffect(
+                preferencesLoaded,
+                preferences.tasksFeatureEnabled,
+                preferences.assistantShortcutsEnabled
+            ) {
+                if (!preferencesLoaded) return@LaunchedEffect
+                AppIntegrationManager.sync(
+                    context = applicationContext,
+                    tasksEnabled = preferences.tasksFeatureEnabled,
+                    assistantEnabled = preferences.assistantShortcutsEnabled
+                )
+                if (!preferences.tasksFeatureEnabled && activeTab == AppTab.TASKS) {
+                    activeTab = AppTab.HABITS
+                }
+            }
             val globalMotivationAssessment = remember(
                 dashboardState.allHabits,
                 dashboardState.today,
@@ -378,7 +438,8 @@ class MainActivity : FragmentActivity() {
             }
 
             val deepLinkRequest by pendingDeepLink.collectAsStateWithLifecycle()
-            LaunchedEffect(deepLinkRequest) {
+            LaunchedEffect(deepLinkRequest, preferencesLoaded, isAppLocked) {
+                if (!preferencesLoaded || isAppLocked) return@LaunchedEffect
                 val request = deepLinkRequest ?: return@LaunchedEffect
                 if (request.openAsSheet) {
                     navController.popBackStack(DashboardRoute, inclusive = false)
@@ -390,6 +451,77 @@ class MainActivity : FragmentActivity() {
                     }
                 }
                 pendingDeepLink.value = null
+            }
+
+            val appActionRequest by pendingAppAction.collectAsStateWithLifecycle()
+            LaunchedEffect(appActionRequest, preferencesLoaded, isAppLocked) {
+                if (!preferencesLoaded || isAppLocked) return@LaunchedEffect
+                val request = appActionRequest ?: return@LaunchedEffect
+                pendingAppAction.value = null
+
+                when (val target = request.target) {
+                    AppActionTarget.OpenHabits -> {
+                        navController.popBackStack(DashboardRoute, inclusive = false)
+                        activeTab = AppTab.HABITS
+                    }
+                    AppActionTarget.OpenNewHabit -> {
+                        navController.popBackStack(DashboardRoute, inclusive = false)
+                        activeTab = AppTab.HABITS
+                        editingHabit = null
+                        showEditorSheet = true
+                    }
+                    AppActionTarget.OpenTasks -> {
+                        navController.popBackStack(DashboardRoute, inclusive = false)
+                        if (!preferences.tasksFeatureEnabled) {
+                            activeTab = AppTab.HABITS
+                            snackbarHostState.showSnackbar("Tasks is turned off in Settings")
+                        } else {
+                            activeTab = AppTab.TASKS
+                        }
+                    }
+                    AppActionTarget.OpenStats -> {
+                        navController.navigate(StatsRoute) {
+                            launchSingleTop = true
+                        }
+                    }
+                    is AppActionTarget.AddTask -> {
+                        if (!preferences.assistantShortcutsEnabled) {
+                            snackbarHostState.showSnackbar("Assistant integration is turned off in Settings")
+                            return@LaunchedEffect
+                        }
+                        if (!preferences.tasksFeatureEnabled) {
+                            navController.popBackStack(DashboardRoute, inclusive = false)
+                            activeTab = AppTab.HABITS
+                            snackbarHostState.showSnackbar("Tasks is turned off in Settings")
+                            return@LaunchedEffect
+                        }
+                        navController.popBackStack(DashboardRoute, inclusive = false)
+                        activeTab = AppTab.TASKS
+                        if (target.autoCreate && target.title.isNotBlank()) {
+                            val createdId = viewModel.createQuickTask(
+                                title = target.title,
+                                notes = target.notes,
+                                dueEpochDay = target.dueEpochDay,
+                                dueMinutes = target.dueMinutes
+                            )
+                            val res = snackbarHostState.showSnackbar(
+                                message = "Added '${target.title}' to Tasks",
+                                actionLabel = "Undo",
+                                duration = SnackbarDuration.Short
+                            )
+                            if (res == SnackbarResult.ActionPerformed) {
+                                viewModel.deleteTaskSilently(createdId)
+                            }
+                        } else {
+                            editingTask = null
+                            taskInitialTitle = target.title
+                            taskInitialNotes = target.notes
+                            taskInitialDueEpoch = target.dueEpochDay ?: dashboardState.today.toEpochDay()
+                            taskInitialDueMinutes = target.dueMinutes
+                            showTaskEditorSheet = true
+                        }
+                    }
+                }
             }
 
             HabitGridTheme(
@@ -515,45 +647,9 @@ class MainActivity : FragmentActivity() {
                                                 onSaveDayNote = viewModel::saveNoteForDay,
                                                 dailyMotivationLine = dailyMotivationLine,
                                                 returningHabitLines = returningHabitLines,
-                                                showFab = false,
-                                                sharedBackdrop = sharedBarBackdrop
-                                            )
-                                        }
-
-                                        AppTab.PLAN -> {
-                                            PlanScreen(
-                                                backdrop = sharedBarBackdrop,
-                                                today = dashboardState.today,
-                                                selectedDate = selectedPlanDate,
-                                                onSelectDate = { selectedPlanDate = it },
-                                                habitsWithLogs = dashboardState.allHabits,
-                                                planBlocks = planBlocks,
-                                                exceptions = dashboardState.exceptions,
-                                                preferences = preferences,
-                                                coinBalance = dashboardState.coinBalance,
-                                                snackbarHostState = snackbarHostState,
-                                                onOpenWallet = { showWalletSheet = true },
-                                                onOpenStats = { navController.navigate(StatsRoute) },
-                                                onOpenSettings = { showSettingsSheet = true },
-                                                onToggleBlockCompleted = viewModel::togglePlanBlockCompleted,
-                                                onToggleHabitCompleted = viewModel::toggleBinaryToday,
-                                                onEditBlock = { block ->
-                                                    editingPlanBlock = block
-                                                    planSheetStartMinutes = block.startMinutes
-                                                    planSheetDurationMinutes = block.durationMinutes
-                                                    showPlanBlockSheet = true
-                                                },
-                                                onOpenHabitDetail = { habitId -> detailSheetHabitId = habitId },
-                                                onPlanGapSlot = { startMin, durMin ->
-                                                    editingPlanBlock = null
-                                                    planSheetStartMinutes = startMin
-                                                    planSheetDurationMinutes = durMin
-                                                    showPlanBlockSheet = true
-                                                },
-                                                onDropTaskInGapSlot = { startMin, durMin ->
-                                                    slotTaskPickerTarget = startMin to durMin
-                                                },
-                                                onEditWindDown = { showSettingsSheet = true }
+                                                showFab = !preferences.tasksFeatureEnabled,
+                                                sharedBackdrop = sharedBarBackdrop,
+                                                onReorderHabits = viewModel::reorderHabits
                                             )
                                         }
 
@@ -584,31 +680,27 @@ class MainActivity : FragmentActivity() {
                                     }
                                 }
 
-                                FloatingBottomNavigationOverlay(
-                                    activeTab = activeTab,
-                                    backdrop = sharedBarBackdrop,
-                                    onSelectTab = { activeTab = it },
-                                    onFabClick = {
-                                        when (activeTab) {
-                                            AppTab.HABITS -> {
-                                                editingHabit = null
-                                                showEditorSheet = true
+                                if (preferences.tasksFeatureEnabled) {
+                                    FloatingBottomNavigationOverlay(
+                                        activeTab = activeTab,
+                                        backdrop = sharedBarBackdrop,
+                                        onSelectTab = { activeTab = it },
+                                        onFabClick = {
+                                            when (activeTab) {
+                                                AppTab.HABITS -> {
+                                                    editingHabit = null
+                                                    showEditorSheet = true
+                                                }
+                                                AppTab.TASKS -> {
+                                                    editingTask = null
+                                                    taskInitialDueEpoch = dashboardState.today.toEpochDay()
+                                                    showTaskEditorSheet = true
+                                                }
                                             }
-                                            AppTab.PLAN -> {
-                                                editingPlanBlock = null
-                                                planSheetStartMinutes = 9 * 60
-                                                planSheetDurationMinutes = 30
-                                                showPlanBlockSheet = true
-                                            }
-                                            AppTab.TASKS -> {
-                                                editingTask = null
-                                                taskInitialDueEpoch = dashboardState.today.toEpochDay()
-                                                showTaskEditorSheet = true
-                                            }
-                                        }
-                                    },
-                                    modifier = Modifier.align(Alignment.BottomCenter)
-                                )
+                                        },
+                                        modifier = Modifier.align(Alignment.BottomCenter)
+                                    )
+                                }
                             }
                         }
 
@@ -751,7 +843,8 @@ class MainActivity : FragmentActivity() {
                                 onHideRecentsPreviewChange = viewModel::setHideRecentsPreview,
                                 onReplayWelcomeTour = { isReplayingWelcomeTour = true },
                                 onSubtleMotivationChange = viewModel::setSubtleMotivationEnabled,
-                                onWindDownConfigChange = viewModel::setWindDownConfig
+                                onTasksFeatureEnabledChange = viewModel::setTasksFeatureEnabled,
+                                onAssistantShortcutsEnabledChange = viewModel::setAssistantShortcutsEnabled
                             )
                         }
 
@@ -809,9 +902,7 @@ class MainActivity : FragmentActivity() {
                         !showSettingsSheet &&
                         !showWalletSheet &&
                         !showExceptionsSheet &&
-                        !showPlanBlockSheet &&
                         !showTaskEditorSheet &&
-                        slotTaskPickerTarget == null &&
                         reviveDialogTarget == null
 
                     LaunchedEffect(
@@ -1074,7 +1165,8 @@ class MainActivity : FragmentActivity() {
                             isReplayingWelcomeTour = true
                         },
                         onSubtleMotivationChange = viewModel::setSubtleMotivationEnabled,
-                        onWindDownConfigChange = viewModel::setWindDownConfig
+                        onTasksFeatureEnabledChange = viewModel::setTasksFeatureEnabled,
+                        onAssistantShortcutsEnabledChange = viewModel::setAssistantShortcutsEnabled
                     )
                 }
 
@@ -1102,41 +1194,6 @@ class MainActivity : FragmentActivity() {
                     )
                 }
 
-                // Create / Edit Plan Time Block Modal Bottom Sheet
-                if (allowModals && showPlanBlockSheet) {
-                    PlanBlockEditorSheet(
-                        existingBlock = editingPlanBlock,
-                        initialDate = selectedPlanDate,
-                        initialStartMinutes = planSheetStartMinutes,
-                        initialDurationMinutes = planSheetDurationMinutes,
-                        onDismiss = {
-                            showPlanBlockSheet = false
-                            editingPlanBlock = null
-                        },
-                        onSave = viewModel::savePlanBlock,
-                        onDelete = viewModel::deletePlanBlock
-                    )
-                }
-
-                // Drop a Task into an Open Gap Slot Picker Sheet
-                if (allowModals) slotTaskPickerTarget?.let { (startMin, durMin) ->
-                    SlotTaskPickerSheet(
-                        tasks = tasks,
-                        date = selectedPlanDate,
-                        startMinutes = startMin,
-                        durationMinutes = durMin,
-                        onDismiss = { slotTaskPickerTarget = null },
-                        onPickTask = { picked ->
-                            viewModel.scheduleTaskOnPlan(picked, selectedPlanDate.toEpochDay(), startMin, durMin)
-                        },
-                        onCreateNewTask = {
-                            editingTask = null
-                            taskInitialDueEpoch = selectedPlanDate.toEpochDay()
-                            showTaskEditorSheet = true
-                        }
-                    )
-                }
-
                 // Create / Edit Task Modal Bottom Sheet
                 if (allowModals && showTaskEditorSheet) {
                     TaskEditorSheet(
@@ -1144,18 +1201,18 @@ class MainActivity : FragmentActivity() {
                         taskLists = taskLists,
                         today = dashboardState.today,
                         initialDueEpochDay = taskInitialDueEpoch,
+                        initialDueMinutes = taskInitialDueMinutes,
+                        initialTitle = taskInitialTitle,
+                        initialNotes = taskInitialNotes,
                         onDismiss = {
                             showTaskEditorSheet = false
                             editingTask = null
+                            taskInitialTitle = ""
+                            taskInitialNotes = ""
+                            taskInitialDueMinutes = null
                         },
                         onSave = viewModel::saveTask,
-                        onDelete = viewModel::deleteTask,
-                        onScheduleOnPlan = { task ->
-                            val targetDate = task.dueLocalDate() ?: dashboardState.today
-                            selectedPlanDate = targetDate
-                            viewModel.scheduleTaskOnPlan(task, targetDate.toEpochDay(), task.dueMinutes ?: 9 * 60, 30)
-                            activeTab = AppTab.PLAN
-                        }
+                        onDelete = viewModel::deleteTask
                     )
                 }
             }
@@ -1165,5 +1222,6 @@ class MainActivity : FragmentActivity() {
     companion object {
         const val EXTRA_OPEN_HABIT_ID = "extra_open_habit_id"
         const val EXTRA_OPEN_DETAIL_SHEET = "extra_open_detail_sheet"
+        private const val EXTRA_APP_ACTION_CONSUMED = "extra_app_action_consumed"
     }
 }

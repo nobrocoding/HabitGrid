@@ -72,7 +72,8 @@ fun SettingsScreen(
     onHideRecentsPreviewChange: (Boolean) -> Unit = {},
     onReplayWelcomeTour: () -> Unit = {},
     onSubtleMotivationChange: (Boolean) -> Unit = {},
-    onWindDownConfigChange: (enabled: Boolean, hour: Int, minute: Int) -> Unit = { _, _, _ -> }
+    onTasksFeatureEnabledChange: (Boolean) -> Unit = {},
+    onAssistantShortcutsEnabledChange: (Boolean) -> Unit = {}
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
@@ -148,7 +149,8 @@ fun SettingsScreen(
                     onHideRecentsPreviewChange = onHideRecentsPreviewChange,
                     onReplayWelcomeTour = onReplayWelcomeTour,
                     onSubtleMotivationChange = onSubtleMotivationChange,
-                    onWindDownConfigChange = onWindDownConfigChange
+                    onTasksFeatureEnabledChange = onTasksFeatureEnabledChange,
+                    onAssistantShortcutsEnabledChange = onAssistantShortcutsEnabledChange
                 )
             }
         }

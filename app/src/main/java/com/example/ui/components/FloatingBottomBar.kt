@@ -31,15 +31,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddTask
-import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.MoreTime
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -81,13 +78,6 @@ enum class AppTab(
         fabIcon = Icons.Rounded.Add,
         fabDescription = "New Habit"
     ),
-    PLAN(
-        label = "Plan",
-        selectedIcon = Icons.Rounded.CalendarToday,
-        unselectedIcon = Icons.Outlined.CalendarToday,
-        fabIcon = Icons.Rounded.MoreTime,
-        fabDescription = "New Time Block"
-    ),
     TASKS(
         label = "Tasks",
         selectedIcon = Icons.Rounded.Checklist,
@@ -122,22 +112,16 @@ fun FloatingBottomNavigationOverlay(
         dampingRatio = Spring.DampingRatioNoBouncy,
         stiffness = Spring.StiffnessMedium
     )
-    val inactiveSlotWidth = 52.dp
+    val inactiveSlotWidth = 56.dp
     val activeSlotWidths = mapOf(
-        AppTab.HABITS to 114.dp,
-        AppTab.PLAN to 100.dp,
-        AppTab.TASKS to 108.dp
+        AppTab.HABITS to 120.dp,
+        AppTab.TASKS to 116.dp
     )
 
     val slotWidthHabits by animateDpAsState(
         targetValue = if (activeTab == AppTab.HABITS) activeSlotWidths.getValue(AppTab.HABITS) else inactiveSlotWidth,
         animationSpec = pillSpring,
         label = "slot_w_habits"
-    )
-    val slotWidthPlan by animateDpAsState(
-        targetValue = if (activeTab == AppTab.PLAN) activeSlotWidths.getValue(AppTab.PLAN) else inactiveSlotWidth,
-        animationSpec = pillSpring,
-        label = "slot_w_plan"
     )
     val slotWidthTasks by animateDpAsState(
         targetValue = if (activeTab == AppTab.TASKS) activeSlotWidths.getValue(AppTab.TASKS) else inactiveSlotWidth,
@@ -147,12 +131,10 @@ fun FloatingBottomNavigationOverlay(
 
     val targetPillOffset = when (activeTab) {
         AppTab.HABITS -> 0.dp
-        AppTab.PLAN -> slotWidthHabits
-        AppTab.TASKS -> slotWidthHabits + slotWidthPlan
+        AppTab.TASKS -> slotWidthHabits
     }
     val targetPillWidth = when (activeTab) {
         AppTab.HABITS -> slotWidthHabits
-        AppTab.PLAN -> slotWidthPlan
         AppTab.TASKS -> slotWidthTasks
     }
 
@@ -193,7 +175,7 @@ fun FloatingBottomNavigationOverlay(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Bottom-left heavy-frosted liquid-glass 3-tab capsule
+            // Heavy-frosted liquid-glass 2-tab capsule
             LiquidGlassSurface(
                 backdrop = backdrop,
                 shape = CircleShape,
@@ -225,7 +207,6 @@ fun FloatingBottomNavigationOverlay(
                     ) {
                         val tabs = listOf(
                             AppTab.HABITS to slotWidthHabits,
-                            AppTab.PLAN to slotWidthPlan,
                             AppTab.TASKS to slotWidthTasks
                         )
                         for ((tab, animatedWidth) in tabs) {

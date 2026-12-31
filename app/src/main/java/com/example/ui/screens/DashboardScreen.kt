@@ -1,7 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -57,17 +61,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.launch
 import android.view.HapticFeedbackConstants
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -137,10 +150,42 @@ fun DashboardScreen(
     /** Reserved slot for future Tasks bottom destination; unused for now. */
     bottomBarSlot: @Composable () -> Unit = {},
     showFab: Boolean = true,
-    sharedBackdrop: com.example.ui.components.LiquidGlassBackdrop? = null
+    sharedBackdrop: com.example.ui.components.LiquidGlassBackdrop? = null,
+    onReorderHabits: (List<Long>) -> Unit = {}
 ) {
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
+    val view = LocalView.current
+    val reorderScope = rememberCoroutineScope()
+    val canReorder = uiState.filter != HabitFilter.ARCHIVED
+
+    var orderedHabits by remember { mutableStateOf(uiState.filteredHabits) }
+    var draggedHabitId by remember { mutableStateOf<Long?>(null) }
+    var dragOffsetX by remember { mutableFloatStateOf(0f) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    var didReorderDuringDrag by remember { mutableStateOf(false) }
+
+    LaunchedEffect(uiState.filteredHabits, draggedHabitId) {
+        if (draggedHabitId == null) {
+            orderedHabits = uiState.filteredHabits
+        }
+    }
+
+    fun commitMoveBy(habitId: Long, delta: Int) {
+        val current = orderedHabits.toMutableList()
+        val fromIndex = current.indexOfFirst { it.habit.id == habitId }
+        if (fromIndex < 0) return
+        val toIndex = (fromIndex + delta).coerceIn(0, current.lastIndex)
+        if (fromIndex == toIndex) return
+        val item = current.removeAt(fromIndex)
+        current.add(toIndex, item)
+        orderedHabits = current
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        onReorderHabits(current.map { it.habit.id })
+    }
+
+    val autoScrollEdgePx = remember(LocalDensity.current) { with(LocalDensity.current) { 96.dp.toPx() } }
+    val autoScrollMaxStepPx = remember(LocalDensity.current) { with(LocalDensity.current) { 14.dp.toPx() } }
     val localBackdrop = rememberLiquidGlassBackdrop()
     val backdrop = sharedBackdrop ?: localBackdrop
     backdrop.bindToScroll(listState)
@@ -325,7 +370,26 @@ fun DashboardScreen(
                                 )
                             }
                         } else {
-                            gridItems(uiState.filteredHabits, key = { it.habit.id }) { hwl ->
+                            gridItems(orderedHabits, key = { it.habit.id }) { hwl ->
+                                val habitId = hwl.habit.id
+                                val isDragging = draggedHabitId == habitId
+                                val dragScale by animateFloatAsState(
+                                    targetValue = if (isDragging) 1.03f else 1f,
+                                    animationSpec = spring(stiffness = 500f, dampingRatio = 0.78f),
+                                    label = "drag_scale_grid_$habitId"
+                                )
+                                val itemIndex = orderedHabits.indexOfFirst { it.habit.id == habitId }
+                                val reorderActions = if (canReorder && orderedHabits.size > 1) {
+                                    buildList {
+                                        if (itemIndex > 0) {
+                                            add(CustomAccessibilityAction("Move up") { commitMoveBy(habitId, -1); true })
+                                        }
+                                        if (itemIndex in 0 until orderedHabits.lastIndex) {
+                                            add(CustomAccessibilityAction("Move down") { commitMoveBy(habitId, 1); true })
+                                        }
+                                    }
+                                } else emptyList()
+
                                 HabitCard(
                                     habitWithLogs = hwl,
                                     today = uiState.today,
@@ -336,20 +400,107 @@ fun DashboardScreen(
                                     globalVacationSinceEpochDay = uiState.vacationSinceEpochDay,
                                     exceptions = uiState.exceptions,
                                     stackedAfterName = HabitStackResolver.parentNameFor(hwl.habit, allHabitsById),
-                                    isHighlighted = highlightedHabitId == hwl.habit.id,
-                                    onHeaderClick = { onHabitClick(hwl.habit.id) },
-                                    onToggleBinaryToday = { onToggleBinaryToday(hwl.habit.id) },
-                                    onIncrementToday = { onIncrementToday(hwl.habit.id) },
-                                    onDecrementToday = { onDecrementToday(hwl.habit.id) },
+                                    isHighlighted = highlightedHabitId == habitId,
+                                    isDragging = isDragging,
+                                    onHeaderClick = { onHabitClick(habitId) },
+                                    onToggleBinaryToday = { onToggleBinaryToday(habitId) },
+                                    onIncrementToday = { onIncrementToday(habitId) },
+                                    onDecrementToday = { onDecrementToday(habitId) },
                                     onEditTileDate = { epochDay -> selectedDateTarget = hwl to epochDay },
                                     onReviveClick = { expired -> onReviveClick(hwl.habit, expired) },
-                                    onResumeHabit = { onResumeHabit(hwl.habit.id) },
+                                    onResumeHabit = { onResumeHabit(habitId) },
                                     onManageException = onManageException,
                                     onClearTileNote = onSaveDayNote?.let { cb ->
-                                        { epochDay -> cb(hwl.habit.id, epochDay, null) }
+                                        { epochDay -> cb(habitId, epochDay, null) }
                                     },
-                                    transientMotivationLine = returningHabitLines[hwl.habit.id],
-                                    modifier = Modifier.animateItem()
+                                    transientMotivationLine = returningHabitLines[habitId],
+                                    modifier = Modifier
+                                        .animateItem()
+                                        .zIndex(if (isDragging) 10f else 0f)
+                                        .graphicsLayer {
+                                            scaleX = dragScale
+                                            scaleY = dragScale
+                                            translationX = if (isDragging) dragOffsetX else 0f
+                                            translationY = if (isDragging) dragOffsetY else 0f
+                                        }
+                                        .semantics {
+                                            if (reorderActions.isNotEmpty()) {
+                                                customActions = reorderActions
+                                            }
+                                        }
+                                        .then(
+                                            if (!canReorder) Modifier
+                                            else Modifier.pointerInput(habitId) {
+                                                detectDragGesturesAfterLongPress(
+                                                    onDragStart = {
+                                                        draggedHabitId = habitId
+                                                        dragOffsetX = 0f
+                                                        dragOffsetY = 0f
+                                                        didReorderDuringDrag = false
+                                                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                                    },
+                                                    onDragEnd = {
+                                                        if (didReorderDuringDrag) {
+                                                            onReorderHabits(orderedHabits.map { it.habit.id })
+                                                        }
+                                                        draggedHabitId = null
+                                                        dragOffsetX = 0f
+                                                        dragOffsetY = 0f
+                                                        didReorderDuringDrag = false
+                                                    },
+                                                    onDragCancel = {
+                                                        if (didReorderDuringDrag) {
+                                                            onReorderHabits(orderedHabits.map { it.habit.id })
+                                                        }
+                                                        draggedHabitId = null
+                                                        dragOffsetX = 0f
+                                                        dragOffsetY = 0f
+                                                        didReorderDuringDrag = false
+                                                    },
+                                                    onDrag = { change, dragAmount ->
+                                                        change.consume()
+                                                        dragOffsetX += dragAmount.x
+                                                        dragOffsetY += dragAmount.y
+                                                        val currentList = orderedHabits
+                                                        val fromIndex = currentList.indexOfFirst { it.habit.id == habitId }
+                                                        if (fromIndex < 0) return@detectDragGesturesAfterLongPress
+                                                        val visibleItems = gridState.layoutInfo.visibleItemsInfo
+                                                        val draggedInfo = visibleItems.firstOrNull { it.key == habitId } ?: return@detectDragGesturesAfterLongPress
+                                                        val centerX = draggedInfo.offset.x + dragOffsetX + draggedInfo.size.width / 2f
+                                                        val centerY = draggedInfo.offset.y + dragOffsetY + draggedInfo.size.height / 2f
+                                                        val targetInfo = visibleItems.firstOrNull { info ->
+                                                            info.key != habitId &&
+                                                                info.key != "header_block" &&
+                                                                centerX in info.offset.x.toFloat()..(info.offset.x + info.size.width).toFloat() &&
+                                                                centerY in info.offset.y.toFloat()..(info.offset.y + info.size.height).toFloat()
+                                                        }
+                                                        if (targetInfo != null) {
+                                                            val toIndex = currentList.indexOfFirst { it.habit.id == targetInfo.key }
+                                                            if (toIndex >= 0 && toIndex != fromIndex) {
+                                                                val updated = currentList.toMutableList()
+                                                                val moved = updated.removeAt(fromIndex)
+                                                                updated.add(toIndex, moved)
+                                                                orderedHabits = updated
+                                                                dragOffsetX += (draggedInfo.offset.x - targetInfo.offset.x).toFloat()
+                                                                dragOffsetY += (draggedInfo.offset.y - targetInfo.offset.y).toFloat()
+                                                                didReorderDuringDrag = true
+                                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                            }
+                                                        }
+                                                        val vpStart = gridState.layoutInfo.viewportStartOffset.toFloat()
+                                                        val vpEnd = gridState.layoutInfo.viewportEndOffset.toFloat()
+                                                        val scrollDelta = when {
+                                                            centerY < vpStart + autoScrollEdgePx -> -autoScrollMaxStepPx * 0.5f
+                                                            centerY > vpEnd - autoScrollEdgePx -> autoScrollMaxStepPx * 0.5f
+                                                            else -> 0f
+                                                        }
+                                                        if (scrollDelta != 0f) {
+                                                            reorderScope.launch { gridState.scrollBy(scrollDelta) }
+                                                        }
+                                                    }
+                                                )
+                                            }
+                                        )
                                 )
                             }
                         }
@@ -388,7 +539,26 @@ fun DashboardScreen(
                                 )
                             }
                         } else {
-                            items(uiState.filteredHabits, key = { it.habit.id }) { hwl ->
+                            items(orderedHabits, key = { it.habit.id }) { hwl ->
+                                val habitId = hwl.habit.id
+                                val isDragging = draggedHabitId == habitId
+                                val dragScale by animateFloatAsState(
+                                    targetValue = if (isDragging) 1.03f else 1f,
+                                    animationSpec = spring(stiffness = 500f, dampingRatio = 0.78f),
+                                    label = "drag_scale_list_$habitId"
+                                )
+                                val itemIndex = orderedHabits.indexOfFirst { it.habit.id == habitId }
+                                val reorderActions = if (canReorder && orderedHabits.size > 1) {
+                                    buildList {
+                                        if (itemIndex > 0) {
+                                            add(CustomAccessibilityAction("Move up") { commitMoveBy(habitId, -1); true })
+                                        }
+                                        if (itemIndex in 0 until orderedHabits.lastIndex) {
+                                            add(CustomAccessibilityAction("Move down") { commitMoveBy(habitId, 1); true })
+                                        }
+                                    }
+                                } else emptyList()
+
                                 HabitCard(
                                     habitWithLogs = hwl,
                                     today = uiState.today,
@@ -399,20 +569,103 @@ fun DashboardScreen(
                                     globalVacationSinceEpochDay = uiState.vacationSinceEpochDay,
                                     exceptions = uiState.exceptions,
                                     stackedAfterName = HabitStackResolver.parentNameFor(hwl.habit, allHabitsById),
-                                    isHighlighted = highlightedHabitId == hwl.habit.id,
-                                    onHeaderClick = { onHabitClick(hwl.habit.id) },
-                                    onToggleBinaryToday = { onToggleBinaryToday(hwl.habit.id) },
-                                    onIncrementToday = { onIncrementToday(hwl.habit.id) },
-                                    onDecrementToday = { onDecrementToday(hwl.habit.id) },
+                                    isHighlighted = highlightedHabitId == habitId,
+                                    isDragging = isDragging,
+                                    onHeaderClick = { onHabitClick(habitId) },
+                                    onToggleBinaryToday = { onToggleBinaryToday(habitId) },
+                                    onIncrementToday = { onIncrementToday(habitId) },
+                                    onDecrementToday = { onDecrementToday(habitId) },
                                     onEditTileDate = { epochDay -> selectedDateTarget = hwl to epochDay },
                                     onReviveClick = { expired -> onReviveClick(hwl.habit, expired) },
-                                    onResumeHabit = { onResumeHabit(hwl.habit.id) },
+                                    onResumeHabit = { onResumeHabit(habitId) },
                                     onManageException = onManageException,
                                     onClearTileNote = onSaveDayNote?.let { cb ->
-                                        { epochDay -> cb(hwl.habit.id, epochDay, null) }
+                                        { epochDay -> cb(habitId, epochDay, null) }
                                     },
-                                    transientMotivationLine = returningHabitLines[hwl.habit.id],
-                                    modifier = Modifier.animateItem()
+                                    transientMotivationLine = returningHabitLines[habitId],
+                                    modifier = Modifier
+                                        .animateItem()
+                                        .zIndex(if (isDragging) 10f else 0f)
+                                        .graphicsLayer {
+                                            scaleX = dragScale
+                                            scaleY = dragScale
+                                            translationY = if (isDragging) dragOffsetY else 0f
+                                        }
+                                        .semantics {
+                                            if (reorderActions.isNotEmpty()) {
+                                                customActions = reorderActions
+                                            }
+                                        }
+                                        .then(
+                                            if (!canReorder) Modifier
+                                            else Modifier.pointerInput(habitId) {
+                                                detectDragGesturesAfterLongPress(
+                                                    onDragStart = {
+                                                        draggedHabitId = habitId
+                                                        dragOffsetX = 0f
+                                                        dragOffsetY = 0f
+                                                        didReorderDuringDrag = false
+                                                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                                    },
+                                                    onDragEnd = {
+                                                        if (didReorderDuringDrag) {
+                                                            onReorderHabits(orderedHabits.map { it.habit.id })
+                                                        }
+                                                        draggedHabitId = null
+                                                        dragOffsetX = 0f
+                                                        dragOffsetY = 0f
+                                                        didReorderDuringDrag = false
+                                                    },
+                                                    onDragCancel = {
+                                                        if (didReorderDuringDrag) {
+                                                            onReorderHabits(orderedHabits.map { it.habit.id })
+                                                        }
+                                                        draggedHabitId = null
+                                                        dragOffsetX = 0f
+                                                        dragOffsetY = 0f
+                                                        didReorderDuringDrag = false
+                                                    },
+                                                    onDrag = { change, dragAmount ->
+                                                        change.consume()
+                                                        dragOffsetY += dragAmount.y
+                                                        val currentList = orderedHabits
+                                                        val fromIndex = currentList.indexOfFirst { it.habit.id == habitId }
+                                                        if (fromIndex < 0) return@detectDragGesturesAfterLongPress
+                                                        val visibleItems = listState.layoutInfo.visibleItemsInfo
+                                                        val draggedInfo = visibleItems.firstOrNull { it.key == habitId } ?: return@detectDragGesturesAfterLongPress
+                                                        val centerY = draggedInfo.offset + dragOffsetY + draggedInfo.size / 2f
+                                                        val targetInfo = visibleItems.firstOrNull { info ->
+                                                            info.key != habitId &&
+                                                                info.key != "header_block" &&
+                                                                info.key != "empty_state" &&
+                                                                centerY in info.offset.toFloat()..(info.offset + info.size).toFloat()
+                                                        }
+                                                        if (targetInfo != null) {
+                                                            val toIndex = currentList.indexOfFirst { it.habit.id == targetInfo.key }
+                                                            if (toIndex >= 0 && toIndex != fromIndex) {
+                                                                val updated = currentList.toMutableList()
+                                                                val moved = updated.removeAt(fromIndex)
+                                                                updated.add(toIndex, moved)
+                                                                orderedHabits = updated
+                                                                dragOffsetY += (draggedInfo.offset - targetInfo.offset).toFloat()
+                                                                didReorderDuringDrag = true
+                                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                            }
+                                                        }
+                                                        val vpStart = listState.layoutInfo.viewportStartOffset.toFloat()
+                                                        val vpEnd = listState.layoutInfo.viewportEndOffset.toFloat()
+                                                        val scrollDelta = when {
+                                                            centerY < vpStart + autoScrollEdgePx -> -autoScrollMaxStepPx * 0.5f
+                                                            centerY > vpEnd - autoScrollEdgePx -> autoScrollMaxStepPx * 0.5f
+                                                            else -> 0f
+                                                        }
+                                                        if (scrollDelta != 0f) {
+                                                            reorderScope.launch { listState.scrollBy(scrollDelta) }
+                                                        }
+                                                    }
+                                                )
+                                            }
+                                        )
                                 )
                             }
                         }

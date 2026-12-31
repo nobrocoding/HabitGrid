@@ -152,10 +152,9 @@ data class UserPreferences(
     val cachedDailyMotivationEpochDay: Long? = null,
     val cachedDailyMotivationContext: String? = null,
     val lastMotivationLine: String? = null,
-    // Plan evening Wind Down anchor
-    val windDownEnabled: Boolean = true,
-    val windDownHour: Int = 22,
-    val windDownMinute: Int = 0
+    // Optional built-in feature toggles (Settings -> Features)
+    val tasksFeatureEnabled: Boolean = true,
+    val assistantShortcutsEnabled: Boolean = true
 )
 
 class PreferencesRepository(
@@ -218,9 +217,8 @@ class PreferencesRepository(
         val CACHED_MOTIVATION_CONTEXT = stringPreferencesKey("cached_daily_motivation_context")
         val LAST_MOTIVATION_LINE = stringPreferencesKey("last_motivation_line")
 
-        val WIND_DOWN_ENABLED = booleanPreferencesKey("wind_down_enabled")
-        val WIND_DOWN_HOUR = intPreferencesKey("wind_down_hour")
-        val WIND_DOWN_MINUTE = intPreferencesKey("wind_down_minute")
+        val TASKS_FEATURE_ENABLED = booleanPreferencesKey("tasks_feature_enabled")
+        val ASSISTANT_SHORTCUTS_ENABLED = booleanPreferencesKey("assistant_shortcuts_enabled")
 
         fun widgetHabitId(appWidgetId: Int) = longPreferencesKey("widget_habit_$appWidgetId")
         fun widgetConfigJson(appWidgetId: Int) = stringPreferencesKey("widget_config_$appWidgetId")
@@ -302,9 +300,8 @@ class PreferencesRepository(
             cachedDailyMotivationEpochDay = prefs[Keys.CACHED_MOTIVATION_EPOCH],
             cachedDailyMotivationContext = prefs[Keys.CACHED_MOTIVATION_CONTEXT]?.takeIf { it.isNotBlank() },
             lastMotivationLine = prefs[Keys.LAST_MOTIVATION_LINE]?.takeIf { it.isNotBlank() },
-            windDownEnabled = prefs[Keys.WIND_DOWN_ENABLED] ?: true,
-            windDownHour = (prefs[Keys.WIND_DOWN_HOUR] ?: 22).coerceIn(0, 23),
-            windDownMinute = (prefs[Keys.WIND_DOWN_MINUTE] ?: 0).coerceIn(0, 59)
+            tasksFeatureEnabled = prefs[Keys.TASKS_FEATURE_ENABLED] ?: true,
+            assistantShortcutsEnabled = prefs[Keys.ASSISTANT_SHORTCUTS_ENABLED] ?: true
         )
     }
 
@@ -491,12 +488,22 @@ class PreferencesRepository(
                     .joinToString(",")
                 prefs[Keys.QUICK_TILE_ACTIVE_INDEX] = 0
             }
+            backup.tasksFeatureEnabled?.let { prefs[Keys.TASKS_FEATURE_ENABLED] = it }
+            backup.assistantShortcutsEnabled?.let { prefs[Keys.ASSISTANT_SHORTCUTS_ENABLED] = it }
         }
         onWidgetPrefsMutated?.invoke()
     }
 
     suspend fun setHasCompletedWelcomeTour(completed: Boolean) {
         context.dataStore.edit { it[Keys.HAS_COMPLETED_WELCOME_TOUR] = completed }
+    }
+
+    suspend fun setTasksFeatureEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.TASKS_FEATURE_ENABLED] = enabled }
+    }
+
+    suspend fun setAssistantShortcutsEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.ASSISTANT_SHORTCUTS_ENABLED] = enabled }
     }
 
     suspend fun setAppLockEnabled(enabled: Boolean) {
@@ -658,14 +665,6 @@ class PreferencesRepository(
             prefs.remove(Keys.CACHED_MOTIVATION_LINE)
             prefs.remove(Keys.CACHED_MOTIVATION_EPOCH)
             prefs.remove(Keys.CACHED_MOTIVATION_CONTEXT)
-        }
-    }
-
-    suspend fun setWindDownConfig(enabled: Boolean, hour: Int, minute: Int) {
-        context.dataStore.edit { prefs ->
-            prefs[Keys.WIND_DOWN_ENABLED] = enabled
-            prefs[Keys.WIND_DOWN_HOUR] = hour.coerceIn(0, 23)
-            prefs[Keys.WIND_DOWN_MINUTE] = minute.coerceIn(0, 59)
         }
     }
 }

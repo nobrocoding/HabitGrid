@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -40,19 +42,20 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.VolumeUp
-import android.app.TimePickerDialog
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Intent
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Luggage
-import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.OutlinedButton
+import com.example.BuildConfig
 import com.example.data.local.AppLockTimeout
 import com.example.data.local.WeekStartDay
 import com.example.notifications.StreakExpiryNotifications
@@ -147,7 +150,8 @@ fun SettingsBottomSheet(
     onHideRecentsPreviewChange: (Boolean) -> Unit = {},
     onReplayWelcomeTour: () -> Unit = {},
     onSubtleMotivationChange: (Boolean) -> Unit = {},
-    onWindDownConfigChange: (enabled: Boolean, hour: Int, minute: Int) -> Unit = { _, _, _ -> }
+    onTasksFeatureEnabledChange: (Boolean) -> Unit = {},
+    onAssistantShortcutsEnabledChange: (Boolean) -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val highContrast = LocalHighContrast.current
@@ -241,7 +245,8 @@ fun SettingsBottomSheet(
                 onHideRecentsPreviewChange = onHideRecentsPreviewChange,
                 onReplayWelcomeTour = onReplayWelcomeTour,
                 onSubtleMotivationChange = onSubtleMotivationChange,
-                onWindDownConfigChange = onWindDownConfigChange
+                onTasksFeatureEnabledChange = onTasksFeatureEnabledChange,
+                onAssistantShortcutsEnabledChange = onAssistantShortcutsEnabledChange
             )
         }
     }
@@ -282,7 +287,8 @@ fun SettingsContentSections(
     onHideRecentsPreviewChange: (Boolean) -> Unit = {},
     onReplayWelcomeTour: () -> Unit = {},
     onSubtleMotivationChange: (Boolean) -> Unit = {},
-    onWindDownConfigChange: (enabled: Boolean, hour: Int, minute: Int) -> Unit = { _, _, _ -> }
+    onTasksFeatureEnabledChange: (Boolean) -> Unit = {},
+    onAssistantShortcutsEnabledChange: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -902,6 +908,126 @@ fun SettingsContentSections(
         }
     }
 
+    // Features section (Tasks & Assistant / Quick Add toggles)
+    SettingsSectionLabel("Features")
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = sectionBorder,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Checklist,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "Tasks",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (preferences.tasksFeatureEnabled) {
+                                "Shows Habits | Tasks floating bar"
+                            } else {
+                                "Hidden · saved tasks are kept safe"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Switch(
+                    checked = preferences.tasksFeatureEnabled,
+                    onCheckedChange = onTasksFeatureEnabledChange,
+                    modifier = Modifier.testTag("settings_tasks_feature_toggle")
+                )
+            }
+
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (highContrast) 1f else 0.45f)
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.secondaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bolt,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "Assistant & Quick Add",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (preferences.assistantShortcutsEnabled) {
+                                "App Actions, Share Sheet & shortcuts on"
+                            } else {
+                                "Shortcuts & quick-add links paused"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Switch(
+                    checked = preferences.assistantShortcutsEnabled,
+                    onCheckedChange = onAssistantShortcutsEnabledChange,
+                    modifier = Modifier.testTag("settings_assistant_shortcuts_toggle")
+                )
+            }
+        }
+    }
+
     // Optional AI Insights section
     SettingsSectionLabel("AI Insights (Optional)")
     AiSettingsSection(
@@ -919,93 +1045,6 @@ fun SettingsContentSections(
         onTestModel = onTestAiModel,
         onSubtleMotivationChange = onSubtleMotivationChange
     )
-
-    // Plan section (local evening Wind Down anchor)
-    SettingsSectionLabel("Plan")
-    Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = sectionBorder,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.secondaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.NightsStay,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Column {
-                        Text(
-                            text = "Wind down anchor",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = if (preferences.windDownEnabled) {
-                                "Shown daily at ${com.example.domain.PlanAndTasksDomain.formatMinutesOfDay(preferences.windDownHour * 60 + preferences.windDownMinute)}"
-                            } else {
-                                "Hidden from Plan timeline"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                Switch(
-                    checked = preferences.windDownEnabled,
-                    onCheckedChange = {
-                        onWindDownConfigChange(it, preferences.windDownHour, preferences.windDownMinute)
-                    },
-                    modifier = Modifier.testTag("wind_down_toggle")
-                )
-            }
-
-            if (preferences.windDownEnabled) {
-                OutlinedButton(
-                    onClick = {
-                        TimePickerDialog(
-                            context,
-                            { _, h, m -> onWindDownConfigChange(true, h, m) },
-                            preferences.windDownHour,
-                            preferences.windDownMinute,
-                            false
-                        ).show()
-                    },
-                    shape = CircleShape,
-                    modifier = Modifier.height(48.dp)
-                ) {
-                    Text(
-                        "Set time · ${com.example.domain.PlanAndTasksDomain.formatMinutesOfDay(preferences.windDownHour * 60 + preferences.windDownMinute)}",
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-        }
-    }
 
     // Backup & Transfer section
     SettingsSectionLabel("Backup & Transfer")
@@ -1148,6 +1187,84 @@ fun SettingsContentSections(
                     color = MaterialTheme.colorScheme.onSecondaryContainer
                 )
             }
+        }
+    }
+
+    // Centered About / Credits footer
+    val appVersionLabel = remember(context) {
+        val raw = runCatching {
+            BuildConfig.VERSION_NAME
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: runCatching {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageInfo(context.packageName, 0).versionName
+            }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: "1.0"
+        if (raw.startsWith("v", ignoreCase = true)) raw else "v$raw"
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(top = 24.dp, bottom = 28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.ic_brand_mark),
+                contentDescription = "HabitGrid icon",
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(RoundedCornerShape(7.dp))
+            )
+            Text(
+                text = "Built with \u2764\uFE0F in India",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+        Text(
+            text = "Fully Open Source",
+            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = "Made by @nobrocoding",
+            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/nobrocoding/HabitGrid"))
+                        )
+                    }
+                }
+                .padding(horizontal = 8.dp, vertical = 2.dp)
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Surface(
+            shape = CircleShape,
+            color = Color.Transparent,
+            border = BorderStroke(
+                width = if (highContrast) 1.5.dp else 1.dp,
+                color = if (highContrast) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant
+            )
+        ) {
+            Text(
+                text = appVersionLabel,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+            )
         }
     }
 

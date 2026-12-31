@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!--
+        Long-press launcher shortcuts ("New Task", "New Habit", "Stats") are managed dynamically
+        via AppIntegrationManager so Settings -> Features toggles can show/hide them cleanly.
+    -->
+
+    <!-- Android App Actions (Built-in Intents) -->
+    <capability android:name="actions.intent.CREATE_TASK">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.example"
+            android:targetClass="com.example.MainActivity">
+            <url-template android:value="habitgrid://tasks/add{?title,date,time}" />
+            <parameter
+                android:name="task.name"
+                android:key="title" />
+            <parameter
+                android:name="task.dueDate"
+                android:key="date" />
+            <parameter
+                android:name="task.dueTime"
+                android:key="time" />
+        </intent>
+    </capability>
+
+    <capability android:name="actions.intent.OPEN_APP_FEATURE">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.example"
+            android:targetClass="com.example.MainActivity">
+            <url-template android:value="habitgrid://{feature}" />
+            <parameter
+                android:name="feature"
+                android:key="feature" />
+        </intent>
+    </capability>
+
+    <shortcut
+        android:shortcutId="feature_tasks"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/feature_tasks"
+        android:shortcutLongLabel="@string/feature_tasks">
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding
+                android:key="feature"
+                android:value="tasks" />
+        </capability-binding>
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.example"
+            android:targetClass="com.example.MainActivity"
+            android:data="habitgrid://tasks" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="feature_habits"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/feature_habits"
+        android:shortcutLongLabel="@string/feature_habits">
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding
+                android:key="feature"
+                android:value="habits" />
+        </capability-binding>
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.example"
+            android:targetClass="com.example.MainActivity"
+            android:data="habitgrid://habits" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="feature_stats"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/feature_stats"
+        android:shortcutLongLabel="@string/feature_stats">
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding
+                android:key="feature"
+                android:value="stats" />
+        </capability-binding>
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.example"
+            android:targetClass="com.example.MainActivity"
+            android:data="habitgrid://stats" />
+    </shortcut>
+
+</shortcuts>

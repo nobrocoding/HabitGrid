@@ -56,11 +56,13 @@ fun TaskEditorSheet(
     taskLists: List<TaskListEntity>,
     today: LocalDate,
     initialDueEpochDay: Long? = today.toEpochDay(),
+    initialDueMinutes: Int? = null,
     initialListId: Long? = null,
+    initialTitle: String = "",
+    initialNotes: String = "",
     onDismiss: () -> Unit,
     onSave: (TaskEntity) -> Unit,
-    onDelete: (Long) -> Unit,
-    onScheduleOnPlan: ((TaskEntity) -> Unit)? = null
+    onDelete: (Long) -> Unit
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -68,8 +70,8 @@ fun TaskEditorSheet(
         taskLists.ifEmpty { listOf(TaskListEntity(id = 1L, name = "My Tasks", isDefault = true)) }
     }
 
-    var title by remember { mutableStateOf(existingTask?.title ?: "") }
-    var notes by remember { mutableStateOf(existingTask?.notes ?: "") }
+    var title by remember { mutableStateOf(existingTask?.title ?: initialTitle) }
+    var notes by remember { mutableStateOf(existingTask?.notes ?: initialNotes) }
     var listId by remember {
         mutableStateOf(
             existingTask?.listId
@@ -79,7 +81,7 @@ fun TaskEditorSheet(
         )
     }
     var dueEpochDay by remember { mutableStateOf(existingTask?.dueEpochDay ?: initialDueEpochDay) }
-    var dueMinutes by remember { mutableStateOf(existingTask?.dueMinutes) }
+    var dueMinutes by remember { mutableStateOf(existingTask?.dueMinutes ?: initialDueMinutes) }
     var isPriority by remember { mutableStateOf(existingTask?.isPriority ?: false) }
 
     ModalBottomSheet(
@@ -258,24 +260,6 @@ fun TaskEditorSheet(
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
             )
-
-            if (existingTask != null && onScheduleOnPlan != null) {
-                OutlinedButton(
-                    onClick = {
-                        onScheduleOnPlan(existingTask)
-                        onDismiss()
-                    },
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("task_schedule_on_plan_button")
-                ) {
-                    Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.size(8.dp))
-                    Text("Schedule on Plan", fontWeight = FontWeight.Bold)
-                }
-            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

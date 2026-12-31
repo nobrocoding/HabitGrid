@@ -7,53 +7,11 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val planTimeFormatter = DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault())
+private val taskTimeFormatter = DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault())
 
-@Entity(tableName = "plan_blocks")
-data class PlanBlockEntity(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
-    val title: String,
-    val notes: String = "",
-    val epochDay: Long,
-    /** Minutes since local midnight (0..1439). E.g. 540 = 9:00 AM. */
-    val startMinutes: Int,
-    /** Duration in minutes (15..720). */
-    val durationMinutes: Int = 30,
-    val colorArgb: Long = 0xFF3B82F6L,
-    val iconKey: String = "schedule",
-    val isCompleted: Boolean = false,
-    val isWindDown: Boolean = false,
-    val sourceHabitId: Long? = null,
-    val sourceTaskId: Long? = null,
-    val externalCalendarId: String? = null,
-    val externalEventId: String? = null,
-    val isReadOnly: Boolean = false,
-    val updatedAtMillis: Long = System.currentTimeMillis()
-) {
-    val endMinutes: Int
-        get() = (startMinutes + durationMinutes.coerceAtLeast(15)).coerceAtMost(24 * 60)
-
-    fun formattedStart(): String = formatMinutes(startMinutes)
-    fun formattedEnd(): String = formatMinutes(endMinutes)
-    fun formattedRange(): String = "${formattedStart()} – ${formattedEnd()}"
-
-    fun formattedDuration(): String {
-        val d = durationMinutes.coerceAtLeast(1)
-        val h = d / 60
-        val m = d % 60
-        return when {
-            h > 0 && m > 0 -> "${h}h ${m}m"
-            h > 0 -> "${h}h"
-            else -> "$m min"
-        }
-    }
-
-    companion object {
-        fun formatMinutes(minutesFromMidnight: Int): String {
-            val clamped = minutesFromMidnight.coerceIn(0, 23 * 60 + 59)
-            return LocalTime.of(clamped / 60, clamped % 60).format(planTimeFormatter)
-        }
-    }
+fun formatTaskMinutes(minutesFromMidnight: Int): String {
+    val clamped = minutesFromMidnight.coerceIn(0, 23 * 60 + 59)
+    return LocalTime.of(clamped / 60, clamped % 60).format(taskTimeFormatter)
 }
 
 @Entity(tableName = "task_lists")
@@ -88,5 +46,5 @@ data class TaskEntity(
 ) {
     fun dueLocalDate(): LocalDate? = dueEpochDay?.let { LocalDate.ofEpochDay(it) }
 
-    fun formattedDueTime(): String? = dueMinutes?.let { PlanBlockEntity.formatMinutes(it) }
+    fun formattedDueTime(): String? = dueMinutes?.let { formatTaskMinutes(it) }
 }
