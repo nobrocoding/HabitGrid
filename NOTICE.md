@@ -1,0 +1,17 @@
+HabitGrid
+Copyright 2026 nobrocoding
+
+Original Repository: https://github.com/nobrocoding/HabitGrid
+
+ATTRIBUTION & DERIVATIVE WORKS NOTICE
+-------------------------------------
+If you fork, modify, rename, or redistribute this project or any portion of its
+source code, you must:
+
+1. Give clear credit to the original developer (nobrocoding) as the creator of
+   HabitGrid.
+2. Include a visible link to the original repository:
+   https://github.com/nobrocoding/HabitGrid
+3. Clearly state in your app/repository that your version is forked from or
+   based on HabitGrid and note that changes have been made from the original
+   version.

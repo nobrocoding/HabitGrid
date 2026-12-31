@@ -1,0 +1,10 @@
+# Protect README, legal, privacy, security, and brand assets from AI edits
+README.md
+NOTICE.md
+CODE_OF_CONDUCT.md
+LICENSE-MIT
+LICENSE-APACHE
+PRIVACY.md
+SECURITY.md
+.aiignore
+app/src/main/res/mipmap-*/ic_launcher*.png
