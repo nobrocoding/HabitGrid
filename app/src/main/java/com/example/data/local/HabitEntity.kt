@@ -67,7 +67,9 @@ data class HabitEntity(
     /** Optional decimal daily target/limit (takes precedence over [dailyTarget] when positive). */
     val dailyTargetDecimal: Double? = null,
     /** When true, excluded from main lists, stats, Wrapped, widgets, tiles, AI, and all alarms. */
-    val isHidden: Boolean = false
+    val isHidden: Boolean = false,
+    /** Per-item reminder override: DEFAULT, NOTIFICATION, ALARM, or MUTED. */
+    val reminderStyleOverride: String = "DEFAULT"
 ) {
     fun effectiveDailyTarget(): Double =
         if (trackingType == TrackingType.BINARY) 1.0

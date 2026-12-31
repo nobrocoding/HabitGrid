@@ -112,9 +112,11 @@ object StreakExpiryNotifications {
                 exceptions = exceptions
             )
 
+            val isMutedByOverride = habit.reminderStyleOverride.equals("MUTED", ignoreCase = true)
             val shouldSchedule = enabled &&
                 !habit.isArchived &&
                 !habit.isHidden &&
+                !isMutedByOverride &&
                 !isPaused &&
                 !isException &&
                 isDue &&
@@ -217,7 +219,7 @@ class StreakExpiryReceiver : BroadcastReceiver() {
 
                 val dao = AppDatabase.getInstance(context).habitDao()
                 val hwl = dao.getHabitWithLogs(habitId) ?: return@launch
-                if (hwl.habit.isArchived || hwl.habit.isHidden) return@launch
+                if (hwl.habit.isArchived || hwl.habit.isHidden || hwl.habit.reminderStyleOverride.equals("MUTED", ignoreCase = true)) return@launch
 
                 val today = LocalDateTime.now().toLocalDate()
                 val exceptionsList = dao.getAllExceptions()

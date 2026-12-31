@@ -657,7 +657,8 @@ class HabitRepository(
                     stackedAfterHabitId = h.stackedAfterHabitId,
                     quickStep = h.effectiveQuickStep(),
                     dailyTargetDecimal = h.dailyTargetDecimal,
-                    isHidden = h.isHidden
+                    isHidden = h.isHidden,
+                    reminderStyleOverride = h.reminderStyleOverride
                 )
             },
             logs = logs.map { l ->
@@ -716,7 +717,8 @@ class HabitRepository(
                     isCompleted = t.isCompleted,
                     completedAtMillis = t.completedAtMillis,
                     updatedAtMillis = t.updatedAtMillis,
-                    isHidden = t.isHidden
+                    isHidden = t.isHidden,
+                    reminderStyleOverride = t.reminderStyleOverride
                 )
             },
             preferences = BackupPreferences(
@@ -733,7 +735,19 @@ class HabitRepository(
                 customUnits = prefs.customUnits,
                 quickSettingsTileHabitIds = prefs.quickTileHabitIds,
                 tasksFeatureEnabled = prefs.tasksFeatureEnabled,
-                assistantShortcutsEnabled = prefs.assistantShortcutsEnabled
+                assistantShortcutsEnabled = prefs.assistantShortcutsEnabled,
+                habitReminderStyle = prefs.habitReminderStyleName,
+                expiryAlertStyle = prefs.expiryAlertStyleName,
+                expiryLeadMinutes = prefs.expiryLeadMinutes,
+                taskReminderStyle = prefs.taskReminderStyleName,
+                ringAlarmInSilentMode = prefs.ringAlarmInSilentMode,
+                vibrateWithAlarm = prefs.vibrateWithAlarm,
+                alarmVisualTheme = prefs.alarmVisualThemeName,
+                alarmShowStreak = prefs.alarmShowStreak,
+                alarmShowReviveCoinProgress = prefs.alarmShowReviveCoinProgress,
+                alarmShowAmbientGlow = prefs.alarmShowAmbientGlow,
+                alarmRemindLaterMinutes = prefs.alarmRemindLaterMinutes,
+                alarmSnoozeMinutes = prefs.alarmSnoozeMinutes
             ),
             exportedGeminiApiKey = optionalKey
         )
@@ -818,7 +832,8 @@ class HabitRepository(
                     stackedAfterHabitId = bh.stackedAfterHabitId?.takeIf { it in validHabitIds },
                     quickStep = if (bh.quickStep > 0.0) bh.quickStep else 1.0,
                     dailyTargetDecimal = bh.dailyTargetDecimal?.takeIf { it > 0.0 },
-                    isHidden = bh.isHidden
+                    isHidden = bh.isHidden,
+                    reminderStyleOverride = bh.reminderStyleOverride
                 )
             }
             val incomingLogs = payload.logs.mapNotNull { bl ->
@@ -897,7 +912,8 @@ class HabitRepository(
                     isCompleted = bt.isCompleted,
                     completedAtMillis = bt.completedAtMillis,
                     updatedAtMillis = bt.updatedAtMillis,
-                    isHidden = bt.isHidden
+                    isHidden = bt.isHidden,
+                    reminderStyleOverride = bt.reminderStyleOverride
                 )
             }
 

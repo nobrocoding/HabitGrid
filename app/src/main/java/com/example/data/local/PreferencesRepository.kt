@@ -158,7 +158,20 @@ data class UserPreferences(
     // Hidden Vault unlock method & encrypted salted PBKDF2 PIN hash (never exported in backup)
     val vaultUnlockMethodName: String = "BIOMETRIC",
     val vaultHasCustomPin: Boolean = false,
-    val vaultPinLength: Int = 4
+    val vaultPinLength: Int = 4,
+    // Notifications & Alarms customization
+    val habitReminderStyleName: String = "ALARM",
+    val expiryAlertStyleName: String = "NOTIFICATION",
+    val expiryLeadMinutes: Int = 60,
+    val taskReminderStyleName: String = "NOTIFICATION",
+    val ringAlarmInSilentMode: Boolean = false,
+    val vibrateWithAlarm: Boolean = true,
+    val alarmVisualThemeName: String = "MINIMAL_CALM",
+    val alarmShowStreak: Boolean = true,
+    val alarmShowReviveCoinProgress: Boolean = true,
+    val alarmShowAmbientGlow: Boolean = true,
+    val alarmRemindLaterMinutes: Int = 30,
+    val alarmSnoozeMinutes: Int = 10
 )
 
 class PreferencesRepository(
@@ -227,6 +240,19 @@ class PreferencesRepository(
         val VAULT_UNLOCK_METHOD = stringPreferencesKey("vault_unlock_method")
         val VAULT_PIN_ENCRYPTED_HASH = stringPreferencesKey("vault_pin_encrypted_hash")
         val VAULT_PIN_LENGTH = intPreferencesKey("vault_pin_length")
+
+        val HABIT_REMINDER_STYLE = stringPreferencesKey("habit_reminder_style")
+        val EXPIRY_ALERT_STYLE = stringPreferencesKey("expiry_alert_style")
+        val EXPIRY_LEAD_MINUTES = intPreferencesKey("expiry_lead_minutes")
+        val TASK_REMINDER_STYLE = stringPreferencesKey("task_reminder_style")
+        val RING_ALARM_IN_SILENT = booleanPreferencesKey("ring_alarm_in_silent_mode")
+        val VIBRATE_WITH_ALARM = booleanPreferencesKey("vibrate_with_alarm")
+        val ALARM_VISUAL_THEME = stringPreferencesKey("alarm_visual_theme")
+        val ALARM_SHOW_STREAK = booleanPreferencesKey("alarm_show_streak")
+        val ALARM_SHOW_REVIVE_COIN = booleanPreferencesKey("alarm_show_revive_coin")
+        val ALARM_SHOW_AMBIENT_GLOW = booleanPreferencesKey("alarm_show_ambient_glow")
+        val ALARM_REMIND_LATER_MIN = intPreferencesKey("alarm_remind_later_minutes")
+        val ALARM_SNOOZE_MIN = intPreferencesKey("alarm_snooze_minutes")
 
         fun widgetHabitId(appWidgetId: Int) = longPreferencesKey("widget_habit_$appWidgetId")
         fun widgetConfigJson(appWidgetId: Int) = stringPreferencesKey("widget_config_$appWidgetId")
@@ -312,7 +338,19 @@ class PreferencesRepository(
             assistantShortcutsEnabled = prefs[Keys.ASSISTANT_SHORTCUTS_ENABLED] ?: true,
             vaultUnlockMethodName = prefs[Keys.VAULT_UNLOCK_METHOD] ?: "BIOMETRIC",
             vaultHasCustomPin = !prefs[Keys.VAULT_PIN_ENCRYPTED_HASH].isNullOrBlank(),
-            vaultPinLength = (prefs[Keys.VAULT_PIN_LENGTH] ?: 4).coerceIn(4, 6)
+            vaultPinLength = (prefs[Keys.VAULT_PIN_LENGTH] ?: 4).coerceIn(4, 6),
+            habitReminderStyleName = prefs[Keys.HABIT_REMINDER_STYLE] ?: "ALARM",
+            expiryAlertStyleName = prefs[Keys.EXPIRY_ALERT_STYLE] ?: "NOTIFICATION",
+            expiryLeadMinutes = (prefs[Keys.EXPIRY_LEAD_MINUTES] ?: 60).coerceIn(15, 180),
+            taskReminderStyleName = prefs[Keys.TASK_REMINDER_STYLE] ?: "NOTIFICATION",
+            ringAlarmInSilentMode = prefs[Keys.RING_ALARM_IN_SILENT] ?: false,
+            vibrateWithAlarm = prefs[Keys.VIBRATE_WITH_ALARM] ?: true,
+            alarmVisualThemeName = prefs[Keys.ALARM_VISUAL_THEME] ?: "MINIMAL_CALM",
+            alarmShowStreak = prefs[Keys.ALARM_SHOW_STREAK] ?: true,
+            alarmShowReviveCoinProgress = prefs[Keys.ALARM_SHOW_REVIVE_COIN] ?: true,
+            alarmShowAmbientGlow = prefs[Keys.ALARM_SHOW_AMBIENT_GLOW] ?: true,
+            alarmRemindLaterMinutes = (prefs[Keys.ALARM_REMIND_LATER_MIN] ?: 30).coerceIn(5, 180),
+            alarmSnoozeMinutes = (prefs[Keys.ALARM_SNOOZE_MIN] ?: 10).coerceIn(1, 60)
         )
     }
 
@@ -501,6 +539,18 @@ class PreferencesRepository(
             }
             backup.tasksFeatureEnabled?.let { prefs[Keys.TASKS_FEATURE_ENABLED] = it }
             backup.assistantShortcutsEnabled?.let { prefs[Keys.ASSISTANT_SHORTCUTS_ENABLED] = it }
+            backup.habitReminderStyle?.let { prefs[Keys.HABIT_REMINDER_STYLE] = it }
+            backup.expiryAlertStyle?.let { prefs[Keys.EXPIRY_ALERT_STYLE] = it }
+            backup.expiryLeadMinutes?.let { prefs[Keys.EXPIRY_LEAD_MINUTES] = it.coerceIn(15, 180) }
+            backup.taskReminderStyle?.let { prefs[Keys.TASK_REMINDER_STYLE] = it }
+            backup.ringAlarmInSilentMode?.let { prefs[Keys.RING_ALARM_IN_SILENT] = it }
+            backup.vibrateWithAlarm?.let { prefs[Keys.VIBRATE_WITH_ALARM] = it }
+            backup.alarmVisualTheme?.let { prefs[Keys.ALARM_VISUAL_THEME] = it }
+            backup.alarmShowStreak?.let { prefs[Keys.ALARM_SHOW_STREAK] = it }
+            backup.alarmShowReviveCoinProgress?.let { prefs[Keys.ALARM_SHOW_REVIVE_COIN] = it }
+            backup.alarmShowAmbientGlow?.let { prefs[Keys.ALARM_SHOW_AMBIENT_GLOW] = it }
+            backup.alarmRemindLaterMinutes?.let { prefs[Keys.ALARM_REMIND_LATER_MIN] = it.coerceIn(5, 180) }
+            backup.alarmSnoozeMinutes?.let { prefs[Keys.ALARM_SNOOZE_MIN] = it.coerceIn(1, 60) }
         }
         onWidgetPrefsMutated?.invoke()
     }
@@ -535,6 +585,57 @@ class PreferencesRepository(
                 prefs[Keys.VAULT_UNLOCK_METHOD] = "CUSTOM_PIN"
             }
         }
+    }
+
+    suspend fun setHabitReminderStyle(style: String) {
+        context.dataStore.edit { it[Keys.HABIT_REMINDER_STYLE] = style }
+    }
+
+    suspend fun setExpiryAlertStyle(style: String) {
+        context.dataStore.edit {
+            it[Keys.EXPIRY_ALERT_STYLE] = style
+            it[Keys.EXPIRY_NOTIFICATIONS] = style != "OFF"
+        }
+    }
+
+    suspend fun setExpiryLeadMinutes(minutes: Int) {
+        context.dataStore.edit { it[Keys.EXPIRY_LEAD_MINUTES] = minutes.coerceIn(15, 180) }
+    }
+
+    suspend fun setTaskReminderStyle(style: String) {
+        context.dataStore.edit { it[Keys.TASK_REMINDER_STYLE] = style }
+    }
+
+    suspend fun setRingAlarmInSilentMode(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.RING_ALARM_IN_SILENT] = enabled }
+    }
+
+    suspend fun setVibrateWithAlarm(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.VIBRATE_WITH_ALARM] = enabled }
+    }
+
+    suspend fun setAlarmVisualTheme(themeName: String) {
+        context.dataStore.edit { it[Keys.ALARM_VISUAL_THEME] = themeName }
+    }
+
+    suspend fun setAlarmShowStreak(show: Boolean) {
+        context.dataStore.edit { it[Keys.ALARM_SHOW_STREAK] = show }
+    }
+
+    suspend fun setAlarmShowReviveCoinProgress(show: Boolean) {
+        context.dataStore.edit { it[Keys.ALARM_SHOW_REVIVE_COIN] = show }
+    }
+
+    suspend fun setAlarmShowAmbientGlow(show: Boolean) {
+        context.dataStore.edit { it[Keys.ALARM_SHOW_AMBIENT_GLOW] = show }
+    }
+
+    suspend fun setAlarmRemindLaterMinutes(minutes: Int) {
+        context.dataStore.edit { it[Keys.ALARM_REMIND_LATER_MIN] = minutes.coerceIn(5, 180) }
+    }
+
+    suspend fun setAlarmSnoozeMinutes(minutes: Int) {
+        context.dataStore.edit { it[Keys.ALARM_SNOOZE_MIN] = minutes.coerceIn(1, 60) }
     }
 
     suspend fun setAppLockEnabled(enabled: Boolean) {

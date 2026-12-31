@@ -113,6 +113,21 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
+data class AlertSettingsCallbacks(
+    val onHabitStyleChange: (String) -> Unit = {},
+    val onExpiryStyleChange: (String) -> Unit = {},
+    val onExpiryLeadMinutesChange: (Int) -> Unit = {},
+    val onTaskStyleChange: (String) -> Unit = {},
+    val onRingInSilentChange: (Boolean) -> Unit = {},
+    val onVibrateWithAlarmChange: (Boolean) -> Unit = {},
+    val onAlarmThemeChange: (String) -> Unit = {},
+    val onShowStreakChange: (Boolean) -> Unit = {},
+    val onShowCoinProgressChange: (Boolean) -> Unit = {},
+    val onShowAmbientGlowChange: (Boolean) -> Unit = {},
+    val onRemindLaterMinutesChange: (Int) -> Unit = {},
+    val onSnoozeMinutesChange: (Int) -> Unit = {}
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsBottomSheet(
@@ -152,7 +167,8 @@ fun SettingsBottomSheet(
     onSubtleMotivationChange: (Boolean) -> Unit = {},
     onTasksFeatureEnabledChange: (Boolean) -> Unit = {},
     onAssistantShortcutsEnabledChange: (Boolean) -> Unit = {},
-    onOpenPrivateVault: () -> Unit = {}
+    onOpenPrivateVault: () -> Unit = {},
+    alertCallbacks: AlertSettingsCallbacks = AlertSettingsCallbacks()
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val highContrast = LocalHighContrast.current
@@ -248,7 +264,8 @@ fun SettingsBottomSheet(
                 onSubtleMotivationChange = onSubtleMotivationChange,
                 onTasksFeatureEnabledChange = onTasksFeatureEnabledChange,
                 onAssistantShortcutsEnabledChange = onAssistantShortcutsEnabledChange,
-                onOpenPrivateVault = onOpenPrivateVault
+                onOpenPrivateVault = onOpenPrivateVault,
+                alertCallbacks = alertCallbacks
             )
         }
     }
@@ -291,7 +308,8 @@ fun SettingsContentSections(
     onSubtleMotivationChange: (Boolean) -> Unit = {},
     onTasksFeatureEnabledChange: (Boolean) -> Unit = {},
     onAssistantShortcutsEnabledChange: (Boolean) -> Unit = {},
-    onOpenPrivateVault: () -> Unit = {}
+    onOpenPrivateVault: () -> Unit = {},
+    alertCallbacks: AlertSettingsCallbacks = AlertSettingsCallbacks()
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -1057,6 +1075,24 @@ fun SettingsContentSections(
             }
         }
     }
+
+    // Notifications & Alarms customization with safe live previews
+    com.example.ui.components.NotificationsAndAlarmsSection(
+        preferences = preferences,
+        onHabitStyleChange = alertCallbacks.onHabitStyleChange,
+        onExpiryStyleChange = alertCallbacks.onExpiryStyleChange,
+        onExpiryLeadMinutesChange = alertCallbacks.onExpiryLeadMinutesChange,
+        onTaskStyleChange = alertCallbacks.onTaskStyleChange,
+        onRingInSilentChange = alertCallbacks.onRingInSilentChange,
+        onVibrateWithAlarmChange = alertCallbacks.onVibrateWithAlarmChange,
+        onAlarmThemeChange = alertCallbacks.onAlarmThemeChange,
+        onShowStreakChange = alertCallbacks.onShowStreakChange,
+        onShowCoinProgressChange = alertCallbacks.onShowCoinProgressChange,
+        onShowAmbientGlowChange = alertCallbacks.onShowAmbientGlowChange,
+        onRemindLaterMinutesChange = alertCallbacks.onRemindLaterMinutesChange,
+        onSnoozeMinutesChange = alertCallbacks.onSnoozeMinutesChange,
+        onMessage = onMessage
+    )
 
     // Optional AI Insights section
     SettingsSectionLabel("AI Insights (Optional)")

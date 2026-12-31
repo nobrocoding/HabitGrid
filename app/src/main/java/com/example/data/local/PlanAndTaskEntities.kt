@@ -44,7 +44,9 @@ data class TaskEntity(
     /** Soft-delete tombstone for conflict-free two-way sync merging. */
     val isDeleted: Boolean = false,
     /** When true, excluded from main Tasks views, search, and backups show it as hidden. */
-    val isHidden: Boolean = false
+    val isHidden: Boolean = false,
+    /** Per-item reminder override: DEFAULT, NOTIFICATION, ALARM, or MUTED. */
+    val reminderStyleOverride: String = "DEFAULT"
 ) {
     fun dueLocalDate(): LocalDate? = dueEpochDay?.let { LocalDate.ofEpochDay(it) }
 

@@ -353,6 +353,22 @@ class MainActivity : FragmentActivity() {
                 )
             }
 
+            val alertSettingsCallbacks = remember(viewModel) {
+                com.example.ui.screens.AlertSettingsCallbacks(
+                    onHabitStyleChange = viewModel::setHabitReminderStyle,
+                    onExpiryStyleChange = viewModel::setExpiryAlertStyle,
+                    onExpiryLeadMinutesChange = viewModel::setExpiryLeadMinutes,
+                    onTaskStyleChange = viewModel::setTaskReminderStyle,
+                    onRingInSilentChange = viewModel::setRingAlarmInSilentMode,
+                    onVibrateWithAlarmChange = viewModel::setVibrateWithAlarm,
+                    onAlarmThemeChange = viewModel::setAlarmVisualTheme,
+                    onShowStreakChange = viewModel::setAlarmShowStreak,
+                    onShowCoinProgressChange = viewModel::setAlarmShowReviveCoinProgress,
+                    onShowAmbientGlowChange = viewModel::setAlarmShowAmbientGlow,
+                    onRemindLaterMinutesChange = viewModel::setAlarmRemindLaterMinutes,
+                    onSnoozeMinutesChange = viewModel::setAlarmSnoozeMinutes
+                )
+            }
             val returningHabitLines by viewModel.returningHabitLines.collectAsStateWithLifecycle()
             val habitDetailMotivationLines by viewModel.habitDetailMotivationLines.collectAsStateWithLifecycle()
             val canShowGeminiMotivation = preferences.subtleMotivationEnabled &&
@@ -865,7 +881,8 @@ class MainActivity : FragmentActivity() {
                                 onOpenPrivateVault = {
                                     isVaultUnlocked = false
                                     navController.navigate(PrivateVaultRoute)
-                                }
+                                },
+                                alertCallbacks = alertSettingsCallbacks
                             )
                         }
 
@@ -1235,7 +1252,8 @@ class MainActivity : FragmentActivity() {
                             showSettingsSheet = false
                             isVaultUnlocked = false
                             navController.navigate(PrivateVaultRoute)
-                        }
+                        },
+                        alertCallbacks = alertSettingsCallbacks
                     )
                 }
 

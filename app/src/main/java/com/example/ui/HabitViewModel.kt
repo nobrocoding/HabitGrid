@@ -1216,6 +1216,54 @@ class HabitViewModel(
         }
     }
 
+    fun setHabitReminderStyle(style: String) {
+        viewModelScope.launch { preferencesRepository.setHabitReminderStyle(style) }
+    }
+
+    fun setExpiryAlertStyle(style: String) {
+        viewModelScope.launch { preferencesRepository.setExpiryAlertStyle(style) }
+    }
+
+    fun setExpiryLeadMinutes(minutes: Int) {
+        viewModelScope.launch { preferencesRepository.setExpiryLeadMinutes(minutes) }
+    }
+
+    fun setTaskReminderStyle(style: String) {
+        viewModelScope.launch { preferencesRepository.setTaskReminderStyle(style) }
+    }
+
+    fun setRingAlarmInSilentMode(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setRingAlarmInSilentMode(enabled) }
+    }
+
+    fun setVibrateWithAlarm(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setVibrateWithAlarm(enabled) }
+    }
+
+    fun setAlarmVisualTheme(themeName: String) {
+        viewModelScope.launch { preferencesRepository.setAlarmVisualTheme(themeName) }
+    }
+
+    fun setAlarmShowStreak(show: Boolean) {
+        viewModelScope.launch { preferencesRepository.setAlarmShowStreak(show) }
+    }
+
+    fun setAlarmShowReviveCoinProgress(show: Boolean) {
+        viewModelScope.launch { preferencesRepository.setAlarmShowReviveCoinProgress(show) }
+    }
+
+    fun setAlarmShowAmbientGlow(show: Boolean) {
+        viewModelScope.launch { preferencesRepository.setAlarmShowAmbientGlow(show) }
+    }
+
+    fun setAlarmRemindLaterMinutes(minutes: Int) {
+        viewModelScope.launch { preferencesRepository.setAlarmRemindLaterMinutes(minutes) }
+    }
+
+    fun setAlarmSnoozeMinutes(minutes: Int) {
+        viewModelScope.launch { preferencesRepository.setAlarmSnoozeMinutes(minutes) }
+    }
+
     suspend fun verifyVaultPin(pin: String): Boolean {
         val encrypted = preferencesRepository.getVaultEncryptedPinHash() ?: return false
         val decoded = SecureKeyStore.decrypt(encrypted) ?: return false

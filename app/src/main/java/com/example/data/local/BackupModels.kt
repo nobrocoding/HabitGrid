@@ -32,7 +32,19 @@ data class BackupPreferences(
     val customUnits: List<String> = emptyList(),
     val quickSettingsTileHabitIds: List<Long> = emptyList(),
     val tasksFeatureEnabled: Boolean? = null,
-    val assistantShortcutsEnabled: Boolean? = null
+    val assistantShortcutsEnabled: Boolean? = null,
+    val habitReminderStyle: String? = null,
+    val expiryAlertStyle: String? = null,
+    val expiryLeadMinutes: Int? = null,
+    val taskReminderStyle: String? = null,
+    val ringAlarmInSilentMode: Boolean? = null,
+    val vibrateWithAlarm: Boolean? = null,
+    val alarmVisualTheme: String? = null,
+    val alarmShowStreak: Boolean? = null,
+    val alarmShowReviveCoinProgress: Boolean? = null,
+    val alarmShowAmbientGlow: Boolean? = null,
+    val alarmRemindLaterMinutes: Int? = null,
+    val alarmSnoozeMinutes: Int? = null
 )
 
 @Serializable
@@ -62,7 +74,8 @@ data class BackupHabit(
     val stackedAfterHabitId: Long? = null,
     val quickStep: Double = 1.0,
     val dailyTargetDecimal: Double? = null,
-    val isHidden: Boolean = false
+    val isHidden: Boolean = false,
+    val reminderStyleOverride: String = "DEFAULT"
 )
 
 @Serializable
@@ -121,5 +134,6 @@ data class BackupTask(
     val isCompleted: Boolean = false,
     val completedAtMillis: Long? = null,
     val updatedAtMillis: Long = 0L,
-    val isHidden: Boolean = false
+    val isHidden: Boolean = false,
+    val reminderStyleOverride: String = "DEFAULT"
 )

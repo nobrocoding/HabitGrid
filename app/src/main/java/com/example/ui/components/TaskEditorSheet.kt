@@ -87,6 +87,7 @@ fun TaskEditorSheet(
     var dueEpochDay by remember { mutableStateOf(existingTask?.dueEpochDay ?: initialDueEpochDay) }
     var dueMinutes by remember { mutableStateOf(existingTask?.dueMinutes ?: initialDueMinutes) }
     var isPriority by remember { mutableStateOf(existingTask?.isPriority ?: false) }
+    var reminderStyleOverride by remember { mutableStateOf(existingTask?.reminderStyleOverride ?: "DEFAULT") }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -265,6 +266,27 @@ fun TaskEditorSheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
+            // Per-item Reminder Style override
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Reminder Style",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    com.example.notifications.ItemReminderOverride.entries.forEach { option ->
+                        FilterChip(
+                            selected = reminderStyleOverride.equals(option.name, ignoreCase = true),
+                            onClick = { reminderStyleOverride = option.name },
+                            label = { Text(option.label, maxLines = 1, fontWeight = FontWeight.SemiBold) }
+                        )
+                    }
+                }
+            }
+
             if (existingTask != null && onToggleHidden != null) {
                 OutlinedButton(
                     onClick = {
@@ -305,7 +327,8 @@ fun TaskEditorSheet(
                             dueEpochDay = dueEpochDay,
                             dueMinutes = dueMinutes,
                             isPriority = isPriority,
-                            isHidden = existingTask?.isHidden ?: initialHidden
+                            isHidden = existingTask?.isHidden ?: initialHidden,
+                            reminderStyleOverride = reminderStyleOverride
                         )
                         onSave(saved)
                         onDismiss()

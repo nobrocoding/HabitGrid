@@ -136,6 +136,7 @@ class HabitAlarmActivity : ComponentActivity() {
         val streak = intent.getIntExtra(EXTRA_STREAK, 0)
         val scheduledLabel = intent.getStringExtra(EXTRA_SCHEDULED_LABEL) ?: "Now"
         val isPreview = intent.getBooleanExtra(EXTRA_IS_PREVIEW, false)
+        val previewLabel = intent.getStringExtra(EXTRA_PREVIEW_LABEL) ?: "PREVIEW"
 
         val audioManager = getSystemService(AudioManager::class.java)
         ringerMode = audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
@@ -145,16 +146,22 @@ class HabitAlarmActivity : ComponentActivity() {
             else -> "Ring Mode"
         }
 
-        if (!isPreview) {
-            startAlarmFeedback(ringerMode)
-        }
-
         val container = AppContainer.get(applicationContext)
+
+        if (!isPreview) {
+            lifecycleScope.launch {
+                val p = runCatching { container.preferencesRepository.getPreferences() }.getOrNull()
+                val ringInSilent = p?.ringAlarmInSilentMode ?: false
+                val vibrateEnabled = p?.vibrateWithAlarm ?: true
+                startAlarmFeedback(ringerMode, ringInSilent = ringInSilent, vibrateEnabled = vibrateEnabled)
+            }
+        }
 
         setContent {
             val prefs by container.preferencesRepository.preferencesFlow.collectAsStateWithLifecycle(
                 initialValue = com.example.data.local.UserPreferences()
             )
+            val visualTheme = com.example.notifications.AlarmVisualTheme.fromName(prefs.alarmVisualThemeName)
             HabitGridTheme(
                 themeMode = prefs.themeMode,
                 dynamicColor = prefs.useDynamicColor,
@@ -170,6 +177,13 @@ class HabitAlarmActivity : ComponentActivity() {
                     ringerMode = ringerMode,
                     audioModeLabel = audioModeLabel,
                     isPreview = isPreview,
+                    previewLabel = previewLabel,
+                    visualTheme = visualTheme,
+                    showStreak = prefs.alarmShowStreak,
+                    showCoinProgress = prefs.alarmShowReviveCoinProgress,
+                    showAmbientGlow = prefs.alarmShowAmbientGlow,
+                    defaultRemindLaterMinutes = prefs.alarmRemindLaterMinutes,
+                    defaultSnoozeMinutes = prefs.alarmSnoozeMinutes,
                     onCompleteHabit = {
                         stopAlarmFeedback()
                         HabitReminderScheduler.dismissNotification(applicationContext, habitId)
@@ -224,31 +238,44 @@ class HabitAlarmActivity : ComponentActivity() {
         }
     }
 
-    private fun startAlarmFeedback(mode: Int) {
+    private fun startAlarmFeedback(
+        mode: Int,
+        ringInSilent: Boolean = false,
+        vibrateEnabled: Boolean = true
+    ) {
         when (mode) {
             AudioManager.RINGER_MODE_SILENT -> {
-                // Visual only: zero sound, zero vibration
+                if (ringInSilent) {
+                    if (vibrateEnabled) startVibration()
+                    playAlarmRingtone()
+                }
+                // Otherwise strictly visual only: zero sound, zero vibration
             }
             AudioManager.RINGER_MODE_VIBRATE -> {
-                startVibration()
+                if (vibrateEnabled) startVibration()
+                if (ringInSilent) playAlarmRingtone()
             }
             else -> {
-                startVibration()
-                runCatching {
-                    val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                        ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                        ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                    ringtone = RingtoneManager.getRingtone(applicationContext, uri)?.apply {
-                        audioAttributes = AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ALARM)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                            isLooping = true
-                        }
-                        play()
-                    }
+                if (vibrateEnabled) startVibration()
+                playAlarmRingtone()
+            }
+        }
+    }
+
+    private fun playAlarmRingtone() {
+        runCatching {
+            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            ringtone = RingtoneManager.getRingtone(applicationContext, uri)?.apply {
+                audioAttributes = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    isLooping = true
                 }
+                play()
             }
         }
     }
@@ -286,6 +313,7 @@ class HabitAlarmActivity : ComponentActivity() {
         const val EXTRA_STREAK = "alarm_streak"
         const val EXTRA_SCHEDULED_LABEL = "alarm_scheduled_label"
         const val EXTRA_IS_PREVIEW = "alarm_is_preview"
+        const val EXTRA_PREVIEW_LABEL = "alarm_preview_label"
 
         fun createIntent(
             context: Context,
@@ -295,7 +323,8 @@ class HabitAlarmActivity : ComponentActivity() {
             colorArgb: Long,
             streak: Int,
             scheduledLabel: String,
-            isPreview: Boolean
+            isPreview: Boolean,
+            previewLabel: String = "PREVIEW"
         ): Intent = Intent(context, HabitAlarmActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(EXTRA_HABIT_ID, habitId)
@@ -305,6 +334,7 @@ class HabitAlarmActivity : ComponentActivity() {
             putExtra(EXTRA_STREAK, streak)
             putExtra(EXTRA_SCHEDULED_LABEL, scheduledLabel)
             putExtra(EXTRA_IS_PREVIEW, isPreview)
+            putExtra(EXTRA_PREVIEW_LABEL, previewLabel)
         }
 
         fun launchPreview(context: Context, habit: HabitEntity, streak: Int) {
@@ -334,6 +364,13 @@ private fun HabitAlarmScreen(
     ringerMode: Int,
     audioModeLabel: String,
     isPreview: Boolean,
+    previewLabel: String = "PREVIEW",
+    visualTheme: com.example.notifications.AlarmVisualTheme = com.example.notifications.AlarmVisualTheme.MINIMAL_CALM,
+    showStreak: Boolean = true,
+    showCoinProgress: Boolean = true,
+    showAmbientGlow: Boolean = true,
+    defaultRemindLaterMinutes: Int = 30,
+    defaultSnoozeMinutes: Int = 10,
     onCompleteHabit: () -> Unit,
     onRemindLater: (Int) -> Unit,
     onSnooze: (Int) -> Unit,
@@ -466,16 +503,26 @@ private fun HabitAlarmScreen(
         append(audioModeLabel.uppercase())
     }
 
+    val isOled = visualTheme == com.example.notifications.AlarmVisualTheme.PURE_BLACK_OLED
+    val isBold = visualTheme == com.example.notifications.AlarmVisualTheme.BOLD_URGENT
+    val bgColor = if (isOled) Color.Black else scheme.background
+    val fgColor = if (isOled) Color.White else scheme.onBackground
+    val glowAlpha = when {
+        !showAmbientGlow || highContrast || isOled -> 0f
+        isBold -> if (isDark) 0.26f else 0.18f
+        else -> if (isDark) 0.14f else 0.10f
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(scheme.background)
+            .background(bgColor)
             .drawBehind {
-                if (!highContrast) {
+                if (glowAlpha > 0f) {
                     drawRect(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                glowColor.copy(alpha = if (isDark) 0.14f else 0.10f),
+                                glowColor.copy(alpha = glowAlpha),
                                 Color.Transparent
                             ),
                             center = Offset(size.width / 2f, size.height * 0.42f),
@@ -488,6 +535,26 @@ private fun HabitAlarmScreen(
             .padding(horizontal = 24.dp, vertical = 18.dp)
             .testTag("habit_alarm_overlay")
     ) {
+        if (isPreview) {
+            Surface(
+                shape = CircleShape,
+                color = scheme.primaryContainer,
+                border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 0.dp)
+            ) {
+                Text(
+                    text = previewLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.sp
+                    ),
+                    color = scheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                )
+            }
+        }
         Column(
             modifier = Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -614,26 +681,34 @@ private fun HabitAlarmScreen(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.LocalFireDepartment,
-                        contentDescription = null,
-                        tint = if (highContrast) scheme.primary else Color(0xFFF59E0B),
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Text(
-                        text = if (streak > 0) "$streak day streak · $daysToCoin days to coin"
-                        else "Start your streak today",
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            fontWeight = FontWeight.Medium,
-                            fontFeatureSettings = "tnum"
-                        ),
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
+                val metaText = when {
+                    showStreak && showCoinProgress && streak > 0 -> "$streak day streak · $daysToCoin days to coin"
+                    showStreak && streak > 0 -> "$streak day streak"
+                    showCoinProgress && streak > 0 -> "$daysToCoin days to Revive Coin"
+                    showStreak -> "Start your streak today"
+                    else -> ""
+                }
+                if (metaText.isNotEmpty()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LocalFireDepartment,
+                            contentDescription = null,
+                            tint = if (highContrast) scheme.primary else Color(0xFFF59E0B),
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Text(
+                            text = metaText,
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontWeight = FontWeight.Medium,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = if (isOled) Color.White.copy(alpha = 0.80f) else scheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
 

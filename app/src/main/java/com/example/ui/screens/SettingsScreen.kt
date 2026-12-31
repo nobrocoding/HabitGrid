@@ -74,7 +74,8 @@ fun SettingsScreen(
     onSubtleMotivationChange: (Boolean) -> Unit = {},
     onTasksFeatureEnabledChange: (Boolean) -> Unit = {},
     onAssistantShortcutsEnabledChange: (Boolean) -> Unit = {},
-    onOpenPrivateVault: () -> Unit = {}
+    onOpenPrivateVault: () -> Unit = {},
+    alertCallbacks: com.example.ui.screens.AlertSettingsCallbacks = com.example.ui.screens.AlertSettingsCallbacks()
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
@@ -152,7 +153,8 @@ fun SettingsScreen(
                     onSubtleMotivationChange = onSubtleMotivationChange,
                     onTasksFeatureEnabledChange = onTasksFeatureEnabledChange,
                     onAssistantShortcutsEnabledChange = onAssistantShortcutsEnabledChange,
-                    onOpenPrivateVault = onOpenPrivateVault
+                    onOpenPrivateVault = onOpenPrivateVault,
+                    alertCallbacks = alertCallbacks
                 )
             }
         }

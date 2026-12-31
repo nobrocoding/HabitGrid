@@ -212,6 +212,7 @@ fun HabitEditorSheet(
 
     // Reminder state
     var reminderEnabled by remember(existingHabit) { mutableStateOf(existingHabit?.reminderEnabled ?: false) }
+    var reminderStyleOverride by remember(existingHabit) { mutableStateOf(existingHabit?.reminderStyleOverride ?: "DEFAULT") }
     var hasTime by remember(existingHabit) { mutableStateOf(existingHabit?.hasScheduledTime ?: false) }
     var scheduledHour by remember(existingHabit) { mutableIntStateOf(existingHabit?.scheduledHour ?: 8) }
     var scheduledMinute by remember(existingHabit) { mutableIntStateOf(existingHabit?.scheduledMinute ?: 0) }
@@ -944,6 +945,25 @@ fun HabitEditorSheet(
                             Text("Preview", maxLines = 1)
                         }
                     }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Reminder Style",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        com.example.notifications.ItemReminderOverride.entries.forEach { option ->
+                            FilterChip(
+                                selected = reminderStyleOverride.equals(option.name, ignoreCase = true),
+                                onClick = { reminderStyleOverride = option.name },
+                                label = { Text(option.label, maxLines = 1, fontWeight = FontWeight.SemiBold) }
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1028,7 +1048,8 @@ fun HabitEditorSheet(
                                 isPaused = isPaused,
                                 pausedSinceEpochDay = if (isPaused) (existingHabit.pausedSinceEpochDay ?: todayEpoch) else null,
                                 pauseUntilEpochDay = if (isPaused) pauseUntilEpochDay else null,
-                                stackedAfterHabitId = effectiveParentId
+                                stackedAfterHabitId = effectiveParentId,
+                                reminderStyleOverride = reminderStyleOverride
                             )
                         )
                     }
