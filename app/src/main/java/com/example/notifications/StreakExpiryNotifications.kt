@@ -46,17 +46,19 @@ object StreakExpiryNotifications {
     }
 
     fun ensureChannel(context: Context) {
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        val existing = manager.getNotificationChannel(CHANNEL_ID)
-        if (existing != null) return
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "Streak Expiry Warnings",
-            NotificationManager.IMPORTANCE_DEFAULT
-        ).apply {
-            description = "Alerts 1 hour before a habit's daily streak expires."
+        runCatching {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            val existing = manager.getNotificationChannel(CHANNEL_ID)
+            if (existing != null) return
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Streak Expiry Warnings",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Alerts 1 hour before a habit's daily streak expires."
+            }
+            manager.createNotificationChannel(channel)
         }
-        manager.createNotificationChannel(channel)
     }
 
     /**
@@ -122,8 +124,10 @@ object StreakExpiryNotifications {
                 hasNotificationPermission(context)
 
             if (!shouldSchedule) {
-                alarmManager.cancel(pendingIntent)
-                notificationManager.cancel(requestCode)
+                runCatching {
+                    alarmManager.cancel(pendingIntent)
+                    notificationManager.cancel(requestCode)
+                }
             } else if (warningTime > nowMillis) {
                 runCatching {
                     alarmManager.setAndAllowWhileIdle(

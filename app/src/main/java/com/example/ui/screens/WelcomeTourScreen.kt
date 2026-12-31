@@ -278,7 +278,11 @@ fun WelcomeTourScreen(
                             onSelectSeedPalette = onSelectSeedPalette,
                             onRequestNotifications = {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    runCatching {
+                                        notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }.onFailure {
+                                        notificationsGranted = StreakExpiryNotifications.hasNotificationPermission(context)
+                                    }
                                 } else {
                                     notificationsGranted = true
                                 }

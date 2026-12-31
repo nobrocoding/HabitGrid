@@ -1173,7 +1173,19 @@ fun SettingsContentSections(
                     onClick = {
                         showNotifRationaleDialog = false
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            runCatching {
+                                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }.onFailure {
+                                onExpiryNotificationsChange(false)
+                                onMessage("Enable notifications in Android Settings")
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                            putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                        }
+                                    )
+                                }
+                            }
                         } else {
                             onExpiryNotificationsChange(true)
                         }

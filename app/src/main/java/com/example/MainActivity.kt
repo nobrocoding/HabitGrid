@@ -599,7 +599,9 @@ class MainActivity : FragmentActivity() {
                         }
                     ) {
                         composable<DashboardRoute> {
-                            val sharedBarBackdrop = rememberLiquidGlassBackdrop()
+                            val habitsBackdrop = rememberLiquidGlassBackdrop()
+                            val tasksBackdrop = rememberLiquidGlassBackdrop()
+                            val activeBarBackdrop = if (activeTab == AppTab.HABITS) habitsBackdrop else tasksBackdrop
                             BackHandler(enabled = activeTab != AppTab.HABITS) {
                                 activeTab = AppTab.HABITS
                             }
@@ -663,14 +665,14 @@ class MainActivity : FragmentActivity() {
                                                 dailyMotivationLine = dailyMotivationLine,
                                                 returningHabitLines = returningHabitLines,
                                                 showFab = !preferences.tasksFeatureEnabled,
-                                                sharedBackdrop = sharedBarBackdrop,
+                                                sharedBackdrop = habitsBackdrop,
                                                 onReorderHabits = viewModel::reorderHabits
                                             )
                                         }
 
                                         AppTab.TASKS -> {
                                             TasksScreen(
-                                                backdrop = sharedBarBackdrop,
+                                                backdrop = tasksBackdrop,
                                                 today = dashboardState.today,
                                                 tasks = tasks,
                                                 taskLists = taskLists,
@@ -698,7 +700,7 @@ class MainActivity : FragmentActivity() {
                                 if (preferences.tasksFeatureEnabled) {
                                     FloatingBottomNavigationOverlay(
                                         activeTab = activeTab,
-                                        backdrop = sharedBarBackdrop,
+                                        backdrop = activeBarBackdrop,
                                         onSelectTab = { activeTab = it },
                                         onFabClick = {
                                             when (activeTab) {

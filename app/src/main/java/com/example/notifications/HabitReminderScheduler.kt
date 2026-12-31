@@ -36,19 +36,21 @@ object HabitReminderScheduler {
     private const val SNOOZE_REQUEST_BASE = 40_000
 
     fun ensureChannel(context: Context) {
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "Scheduled Habit Alarms",
-            NotificationManager.IMPORTANCE_HIGH
-        ).apply {
-            description = "Full-screen timely alarms for scheduled habits."
-            setSound(null, null) // Sound is handled dynamically by HabitAlarmActivity based on ringer mode.
-            enableVibration(false)
-            lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+        runCatching {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Scheduled Habit Alarms",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Full-screen timely alarms for scheduled habits."
+                setSound(null, null) // Sound is handled dynamically by HabitAlarmActivity based on ringer mode.
+                enableVibration(false)
+                lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+            }
+            manager.createNotificationChannel(channel)
         }
-        manager.createNotificationChannel(channel)
     }
 
     /** Pure calculation for unit testing: returns the next scheduled trigger epoch millis. */

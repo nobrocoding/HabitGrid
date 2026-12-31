@@ -137,13 +137,13 @@ fun Modifier.liquidGlassSource(backdrop: LiquidGlassBackdrop): Modifier = this
         if (backdrop.sourcePositionInWindow != pos) {
             backdrop.sourcePositionInWindow = pos
         }
+        if (!backdrop.hasRecordedContent) {
+            backdrop.hasRecordedContent = true
+        }
     }
     .drawWithContent {
         backdrop.recordLayer.record {
             this@drawWithContent.drawContent()
-        }
-        if (!backdrop.hasRecordedContent) {
-            backdrop.hasRecordedContent = true
         }
         drawLayer(backdrop.recordLayer)
     }
