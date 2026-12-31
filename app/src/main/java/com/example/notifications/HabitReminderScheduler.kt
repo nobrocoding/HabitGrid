@@ -97,7 +97,7 @@ object HabitReminderScheduler {
             val pi = buildBroadcastPendingIntent(context, habit.id, isSnooze = false, reqCode)
 
             val isPaused = habit.isCurrentlyPaused(today, globalVacationEnabled)
-            val shouldSchedule = !habit.isArchived && !isPaused && habit.reminderEnabled && habit.hasScheduledTime
+            val shouldSchedule = !habit.isArchived && !habit.isHidden && !isPaused && habit.reminderEnabled && habit.hasScheduledTime
             if (!shouldSchedule) {
                 alarmManager.cancel(pi)
                 continue
@@ -222,7 +222,7 @@ class HabitAlarmReceiver : BroadcastReceiver() {
             try {
                 val dao = AppDatabase.getInstance(context).habitDao()
                 val hwl = dao.getHabitWithLogs(habitId) ?: return@launch
-                if (hwl.habit.isArchived) return@launch
+                if (hwl.habit.isArchived || hwl.habit.isHidden) return@launch
 
                 val today = LocalDate.now()
                 val prefs = PreferencesRepository(context).getPreferences()

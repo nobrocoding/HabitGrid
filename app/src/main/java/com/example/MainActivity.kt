@@ -70,6 +70,7 @@ import com.example.ui.components.AppTab
 import com.example.ui.components.FloatingBottomNavigationOverlay
 import com.example.ui.components.TaskEditorSheet
 import com.example.ui.components.rememberLiquidGlassBackdrop
+import com.example.ui.screens.PrivateVaultScreen
 import com.example.ui.screens.TasksScreen
 import com.example.ui.screens.WelcomeTourScreen
 import com.example.ui.theme.HabitGridTheme
@@ -95,6 +96,9 @@ data object BackupTransferRoute
 @Serializable
 data object StatsRoute
 
+@Serializable
+data object PrivateVaultRoute
+
 class MainActivity : FragmentActivity() {
 
     private val viewModel: HabitViewModel by viewModels {
@@ -110,6 +114,7 @@ class MainActivity : FragmentActivity() {
     private val pendingDeepLink = MutableStateFlow<DeepLinkRequest?>(null)
     private val pendingAppAction = MutableStateFlow<PendingAppAction?>(null)
     private val foregroundEpoch = MutableStateFlow(0L)
+    private val vaultLockSignal = MutableStateFlow(0L)
     private var lastBackgroundedElapsedMs: Long = 0L
     private var isColdStartLockPending: Boolean = true
 
@@ -123,6 +128,7 @@ class MainActivity : FragmentActivity() {
     override fun onStop() {
         if (!isChangingConfigurations) {
             lastBackgroundedElapsedMs = SystemClock.elapsedRealtime()
+            vaultLockSignal.value = SystemClock.elapsedRealtime()
         }
         super.onStop()
     }
@@ -213,6 +219,15 @@ class MainActivity : FragmentActivity() {
             val upNextPrompt by viewModel.upNextPrompt.collectAsStateWithLifecycle()
             val taskLists by viewModel.taskLists.collectAsStateWithLifecycle()
             val tasks by viewModel.tasks.collectAsStateWithLifecycle()
+            val hiddenHabits by viewModel.hiddenHabits.collectAsStateWithLifecycle()
+            val hiddenTasks by viewModel.hiddenTasks.collectAsStateWithLifecycle()
+            val vaultLockTick by vaultLockSignal.collectAsStateWithLifecycle()
+            var isVaultUnlocked by remember { mutableStateOf(false) }
+            var creatingHiddenHabit by remember { mutableStateOf(false) }
+            var creatingHiddenTask by remember { mutableStateOf(false) }
+            LaunchedEffect(vaultLockTick) {
+                if (vaultLockTick > 0L) isVaultUnlocked = false
+            }
             val navController = rememberNavController()
             val snackbarHostState = remember { SnackbarHostState() }
 
@@ -844,7 +859,11 @@ class MainActivity : FragmentActivity() {
                                 onReplayWelcomeTour = { isReplayingWelcomeTour = true },
                                 onSubtleMotivationChange = viewModel::setSubtleMotivationEnabled,
                                 onTasksFeatureEnabledChange = viewModel::setTasksFeatureEnabled,
-                                onAssistantShortcutsEnabledChange = viewModel::setAssistantShortcutsEnabled
+                                onAssistantShortcutsEnabledChange = viewModel::setAssistantShortcutsEnabled,
+                                onOpenPrivateVault = {
+                                    isVaultUnlocked = false
+                                    navController.navigate(PrivateVaultRoute)
+                                }
                             )
                         }
 
@@ -859,6 +878,49 @@ class MainActivity : FragmentActivity() {
                                 onParsePreview = { raw -> viewModel.parseBackupPreview(raw) },
                                 onConfirmImport = { raw, mode -> viewModel.importBackupJson(raw, mode) },
                                 onMessage = viewModel::postMessage
+                            )
+                        }
+
+                        composable<PrivateVaultRoute> {
+                            PrivateVaultScreen(
+                                isUnlocked = isVaultUnlocked,
+                                onUnlockSuccess = { isVaultUnlocked = true },
+                                onBack = {
+                                    isVaultUnlocked = false
+                                    navController.popBackStack()
+                                },
+                                preferences = preferences,
+                                today = dashboardState.today,
+                                exceptions = dashboardState.exceptions,
+                                hiddenHabits = hiddenHabits,
+                                hiddenTasks = hiddenTasks,
+                                onVerifyPin = viewModel::verifyVaultPin,
+                                onSaveCustomPin = viewModel::saveVaultCustomPin,
+                                onRemoveCustomPin = viewModel::removeVaultCustomPin,
+                                onSetUnlockMethod = viewModel::setVaultUnlockMethod,
+                                onToggleHabitToday = viewModel::toggleBinaryToday,
+                                onIncrementHabitToday = viewModel::incrementToday,
+                                onDecrementHabitToday = viewModel::decrementToday,
+                                onUnhideHabit = { habitId -> viewModel.setHabitHidden(habitId, false) },
+                                onToggleTaskCompleted = viewModel::toggleTaskCompleted,
+                                onUnhideTask = { taskId -> viewModel.setTaskHidden(taskId, false) },
+                                onEditTask = { task ->
+                                    creatingHiddenTask = true
+                                    editingTask = task
+                                    taskInitialDueEpoch = task.dueEpochDay
+                                    showTaskEditorSheet = true
+                                },
+                                onCreateHiddenHabit = {
+                                    creatingHiddenHabit = true
+                                    editingHabit = null
+                                    showEditorSheet = true
+                                },
+                                onCreateHiddenTask = {
+                                    creatingHiddenTask = true
+                                    editingTask = null
+                                    taskInitialDueEpoch = dashboardState.today.toEpochDay()
+                                    showTaskEditorSheet = true
+                                }
                             )
                         }
                     }
@@ -1166,7 +1228,12 @@ class MainActivity : FragmentActivity() {
                         },
                         onSubtleMotivationChange = viewModel::setSubtleMotivationEnabled,
                         onTasksFeatureEnabledChange = viewModel::setTasksFeatureEnabled,
-                        onAssistantShortcutsEnabledChange = viewModel::setAssistantShortcutsEnabled
+                        onAssistantShortcutsEnabledChange = viewModel::setAssistantShortcutsEnabled,
+                        onOpenPrivateVault = {
+                            showSettingsSheet = false
+                            isVaultUnlocked = false
+                            navController.navigate(PrivateVaultRoute)
+                        }
                     )
                 }
 
@@ -1181,10 +1248,39 @@ class MainActivity : FragmentActivity() {
                         onDismiss = {
                             showEditorSheet = false
                             editingHabit = null
+                            creatingHiddenHabit = false
                         },
-                        onCreate = viewModel::createHabit,
+                        onCreate = { name, desc, iconKey, colorArgb, trackingType, dailyTarget, unit, hour, min, mask, reminder, schedType, schedCount, polarity, stackId, step, decTarget ->
+                            viewModel.createHabit(
+                                name = name,
+                                description = desc,
+                                iconKey = iconKey,
+                                colorArgb = colorArgb,
+                                trackingType = trackingType,
+                                dailyTarget = dailyTarget,
+                                unit = unit,
+                                scheduledHour = hour,
+                                scheduledMinute = min,
+                                scheduledDaysMask = mask,
+                                reminderEnabled = reminder,
+                                scheduleType = schedType,
+                                scheduleTargetCount = schedCount,
+                                polarity = polarity,
+                                stackedAfterHabitId = stackId,
+                                quickStep = step,
+                                dailyTargetDecimal = decTarget,
+                                isHidden = creatingHiddenHabit
+                            )
+                            creatingHiddenHabit = false
+                        },
                         onUpdate = viewModel::updateHabit,
                         onToggleArchive = viewModel::setArchived,
+                        onToggleHidden = { habitId, hide ->
+                            viewModel.setHabitHidden(habitId, hide)
+                            if (hide) {
+                                detailSheetHabitId = null
+                            }
+                        },
                         onDelete = { habitId ->
                             viewModel.deleteHabit(habitId) {
                                 detailSheetHabitId = null
@@ -1204,15 +1300,18 @@ class MainActivity : FragmentActivity() {
                         initialDueMinutes = taskInitialDueMinutes,
                         initialTitle = taskInitialTitle,
                         initialNotes = taskInitialNotes,
+                        initialHidden = creatingHiddenTask,
                         onDismiss = {
                             showTaskEditorSheet = false
                             editingTask = null
                             taskInitialTitle = ""
                             taskInitialNotes = ""
                             taskInitialDueMinutes = null
+                            creatingHiddenTask = false
                         },
                         onSave = viewModel::saveTask,
-                        onDelete = viewModel::deleteTask
+                        onDelete = viewModel::deleteTask,
+                        onToggleHidden = viewModel::setTaskHidden
                     )
                 }
             }

@@ -65,7 +65,9 @@ data class HabitEntity(
     /** Increment/decrement step per `+`/`-` tap for countable/measurable habits (e.g., 250 for ml, 0.5 for L). */
     val quickStep: Double = 1.0,
     /** Optional decimal daily target/limit (takes precedence over [dailyTarget] when positive). */
-    val dailyTargetDecimal: Double? = null
+    val dailyTargetDecimal: Double? = null,
+    /** When true, excluded from main lists, stats, Wrapped, widgets, tiles, AI, and all alarms. */
+    val isHidden: Boolean = false
 ) {
     fun effectiveDailyTarget(): Double =
         if (trackingType == TrackingType.BINARY) 1.0

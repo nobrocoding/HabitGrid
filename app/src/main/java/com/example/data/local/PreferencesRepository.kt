@@ -154,7 +154,11 @@ data class UserPreferences(
     val lastMotivationLine: String? = null,
     // Optional built-in feature toggles (Settings -> Features)
     val tasksFeatureEnabled: Boolean = true,
-    val assistantShortcutsEnabled: Boolean = true
+    val assistantShortcutsEnabled: Boolean = true,
+    // Hidden Vault unlock method & encrypted salted PBKDF2 PIN hash (never exported in backup)
+    val vaultUnlockMethodName: String = "BIOMETRIC",
+    val vaultHasCustomPin: Boolean = false,
+    val vaultPinLength: Int = 4
 )
 
 class PreferencesRepository(
@@ -219,6 +223,10 @@ class PreferencesRepository(
 
         val TASKS_FEATURE_ENABLED = booleanPreferencesKey("tasks_feature_enabled")
         val ASSISTANT_SHORTCUTS_ENABLED = booleanPreferencesKey("assistant_shortcuts_enabled")
+
+        val VAULT_UNLOCK_METHOD = stringPreferencesKey("vault_unlock_method")
+        val VAULT_PIN_ENCRYPTED_HASH = stringPreferencesKey("vault_pin_encrypted_hash")
+        val VAULT_PIN_LENGTH = intPreferencesKey("vault_pin_length")
 
         fun widgetHabitId(appWidgetId: Int) = longPreferencesKey("widget_habit_$appWidgetId")
         fun widgetConfigJson(appWidgetId: Int) = stringPreferencesKey("widget_config_$appWidgetId")
@@ -301,7 +309,10 @@ class PreferencesRepository(
             cachedDailyMotivationContext = prefs[Keys.CACHED_MOTIVATION_CONTEXT]?.takeIf { it.isNotBlank() },
             lastMotivationLine = prefs[Keys.LAST_MOTIVATION_LINE]?.takeIf { it.isNotBlank() },
             tasksFeatureEnabled = prefs[Keys.TASKS_FEATURE_ENABLED] ?: true,
-            assistantShortcutsEnabled = prefs[Keys.ASSISTANT_SHORTCUTS_ENABLED] ?: true
+            assistantShortcutsEnabled = prefs[Keys.ASSISTANT_SHORTCUTS_ENABLED] ?: true,
+            vaultUnlockMethodName = prefs[Keys.VAULT_UNLOCK_METHOD] ?: "BIOMETRIC",
+            vaultHasCustomPin = !prefs[Keys.VAULT_PIN_ENCRYPTED_HASH].isNullOrBlank(),
+            vaultPinLength = (prefs[Keys.VAULT_PIN_LENGTH] ?: 4).coerceIn(4, 6)
         )
     }
 
@@ -504,6 +515,26 @@ class PreferencesRepository(
 
     suspend fun setAssistantShortcutsEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.ASSISTANT_SHORTCUTS_ENABLED] = enabled }
+    }
+
+    suspend fun getVaultEncryptedPinHash(): String? =
+        context.dataStore.data.first()[Keys.VAULT_PIN_ENCRYPTED_HASH]
+
+    suspend fun setVaultUnlockMethod(methodName: String) {
+        context.dataStore.edit { it[Keys.VAULT_UNLOCK_METHOD] = methodName }
+    }
+
+    suspend fun setVaultEncryptedPinHash(encryptedHash: String?, pinLength: Int = 4) {
+        context.dataStore.edit { prefs ->
+            if (encryptedHash.isNullOrBlank()) {
+                prefs.remove(Keys.VAULT_PIN_ENCRYPTED_HASH)
+                prefs[Keys.VAULT_UNLOCK_METHOD] = "BIOMETRIC"
+            } else {
+                prefs[Keys.VAULT_PIN_ENCRYPTED_HASH] = encryptedHash
+                prefs[Keys.VAULT_PIN_LENGTH] = pinLength.coerceIn(4, 6)
+                prefs[Keys.VAULT_UNLOCK_METHOD] = "CUSTOM_PIN"
+            }
+        }
     }
 
     suspend fun setAppLockEnabled(enabled: Boolean) {

@@ -19,6 +19,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -62,7 +64,9 @@ fun TaskEditorSheet(
     initialNotes: String = "",
     onDismiss: () -> Unit,
     onSave: (TaskEntity) -> Unit,
-    onDelete: (Long) -> Unit
+    onDelete: (Long) -> Unit,
+    onToggleHidden: ((Long, Boolean) -> Unit)? = null,
+    initialHidden: Boolean = false
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -261,6 +265,28 @@ fun TaskEditorSheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
+            if (existingTask != null && onToggleHidden != null) {
+                OutlinedButton(
+                    onClick = {
+                        onToggleHidden(existingTask.id, !existingTask.isHidden)
+                        onDismiss()
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("toggle_hide_task_button")
+                ) {
+                    Icon(
+                        imageVector = if (existingTask.isHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text(if (existingTask.isHidden) "Unhide from Vault" else "Move to Hidden Vault")
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -272,13 +298,14 @@ fun TaskEditorSheet(
                 Spacer(modifier = Modifier.weight(1f))
                 Button(
                     onClick = {
-                        val saved = (existingTask ?: TaskEntity(title = "")).copy(
+                        val saved = (existingTask ?: TaskEntity(title = "", isHidden = initialHidden)).copy(
                             listId = listId,
                             title = title.trim().ifBlank { "Untitled task" },
                             notes = notes.trim(),
                             dueEpochDay = dueEpochDay,
                             dueMinutes = dueMinutes,
-                            isPriority = isPriority
+                            isPriority = isPriority,
+                            isHidden = existingTask?.isHidden ?: initialHidden
                         )
                         onSave(saved)
                         onDismiss()

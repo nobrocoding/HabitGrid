@@ -112,6 +112,7 @@ object StreakExpiryNotifications {
 
             val shouldSchedule = enabled &&
                 !habit.isArchived &&
+                !habit.isHidden &&
                 !isPaused &&
                 !isException &&
                 isDue &&
@@ -212,7 +213,7 @@ class StreakExpiryReceiver : BroadcastReceiver() {
 
                 val dao = AppDatabase.getInstance(context).habitDao()
                 val hwl = dao.getHabitWithLogs(habitId) ?: return@launch
-                if (hwl.habit.isArchived) return@launch
+                if (hwl.habit.isArchived || hwl.habit.isHidden) return@launch
 
                 val today = LocalDateTime.now().toLocalDate()
                 val exceptionsList = dao.getAllExceptions()

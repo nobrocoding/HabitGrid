@@ -73,7 +73,8 @@ fun SettingsScreen(
     onReplayWelcomeTour: () -> Unit = {},
     onSubtleMotivationChange: (Boolean) -> Unit = {},
     onTasksFeatureEnabledChange: (Boolean) -> Unit = {},
-    onAssistantShortcutsEnabledChange: (Boolean) -> Unit = {}
+    onAssistantShortcutsEnabledChange: (Boolean) -> Unit = {},
+    onOpenPrivateVault: () -> Unit = {}
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
@@ -150,7 +151,8 @@ fun SettingsScreen(
                     onReplayWelcomeTour = onReplayWelcomeTour,
                     onSubtleMotivationChange = onSubtleMotivationChange,
                     onTasksFeatureEnabledChange = onTasksFeatureEnabledChange,
-                    onAssistantShortcutsEnabledChange = onAssistantShortcutsEnabledChange
+                    onAssistantShortcutsEnabledChange = onAssistantShortcutsEnabledChange,
+                    onOpenPrivateVault = onOpenPrivateVault
                 )
             }
         }

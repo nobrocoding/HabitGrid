@@ -90,7 +90,7 @@ class TileConfigActivity : ComponentActivity() {
             val view = LocalView.current
 
             val activeHabits = remember(allHabitsWithLogs) {
-                allHabitsWithLogs.filter { !it.habit.isArchived }
+                allHabitsWithLogs.filter { !it.habit.isArchived && !it.habit.isHidden }
             }
             val pinnedIds = remember(preferences.quickTileHabitIds, activeHabits) {
                 val activeSet = activeHabits.map { it.habit.id }.toSet()

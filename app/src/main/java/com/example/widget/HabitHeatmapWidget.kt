@@ -79,7 +79,7 @@ class HabitHeatmapWidget : GlanceAppWidget() {
         val effectiveConfig = when {
             storedConfig != null -> storedConfig
             else -> {
-                val fallbackId = dao.getAllHabits().firstOrNull { !it.isArchived }?.id
+                val fallbackId = dao.getAllHabits().firstOrNull { !it.isArchived && !it.isHidden }?.id
                 WidgetConfig(habitId = fallbackId ?: -1L)
             }
         }
@@ -102,11 +102,11 @@ class HabitHeatmapWidget : GlanceAppWidget() {
                         colors = colors
                     )
                 }
-                storedConfig != null && habitWithLogs?.habit?.isArchived == true -> {
+                storedConfig != null && (habitWithLogs?.habit?.isArchived == true || habitWithLogs?.habit?.isHidden == true) -> {
                     ReconfigureWidgetContent(
                         context = context,
                         appWidgetId = appWidgetId,
-                        title = "Habit archived",
+                        title = if (habitWithLogs.habit.isHidden) "Habit hidden" else "Habit archived",
                         subtitle = "Tap to pick another",
                         colors = colors
                     )
@@ -568,7 +568,7 @@ class QuickLogWidgetAction : ActionCallback {
             return
         }
         val habit = habitWithLogs.habit
-        if (habit.isArchived) {
+        if (habit.isArchived || habit.isHidden) {
             HabitHeatmapWidget().update(context, glanceId)
             return
         }

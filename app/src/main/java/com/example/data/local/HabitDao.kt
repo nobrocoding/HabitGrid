@@ -86,6 +86,12 @@ interface HabitDao {
     @Query("UPDATE habits SET isArchived = :archived WHERE id = :habitId")
     suspend fun setArchived(habitId: Long, archived: Boolean)
 
+    @Query("UPDATE habits SET isHidden = :hidden WHERE id = :habitId")
+    suspend fun setHabitHidden(habitId: Long, hidden: Boolean)
+
+    @Query("UPDATE tasks SET isHidden = :hidden, updatedAtMillis = :updatedAt WHERE id = :taskId")
+    suspend fun setTaskHidden(taskId: Long, hidden: Boolean, updatedAt: Long = System.currentTimeMillis())
+
     @Query("UPDATE habits SET stackedAfterHabitId = :newParentId WHERE stackedAfterHabitId = :oldParentId")
     suspend fun relinkStackedChildren(oldParentId: Long, newParentId: Long?)
 

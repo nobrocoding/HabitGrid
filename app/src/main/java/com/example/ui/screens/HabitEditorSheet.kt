@@ -47,6 +47,8 @@ import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -142,7 +144,8 @@ fun HabitEditorSheet(
     ) -> Unit,
     onUpdate: (HabitEntity) -> Unit,
     onToggleArchive: (Long, Boolean) -> Unit,
-    onDelete: (Long) -> Unit
+    onDelete: (Long) -> Unit,
+    onToggleHidden: ((Long, Boolean) -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
@@ -1085,6 +1088,28 @@ fun HabitEditorSheet(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Delete")
+                    }
+                }
+                if (onToggleHidden != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            onToggleHidden(existingHabit.id, !existingHabit.isHidden)
+                            onDismiss()
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("toggle_hide_habit_button")
+                    ) {
+                        Icon(
+                            imageVector = if (existingHabit.isHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (existingHabit.isHidden) "Unhide from Vault" else "Move to Hidden Vault")
                     }
                 }
             }

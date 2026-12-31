@@ -55,6 +55,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -179,7 +180,7 @@ class HabitViewModel(
         preferences,
         repository.exceptions
     ) { core, prefs, exceptionsList ->
-        val habits = core.habits
+        val habits = core.habits.filter { !it.habit.isHidden }
         val filter = core.filter
         val today = core.today
         val weekStart = prefs.weekStartDay.dayOfWeek
@@ -599,7 +600,8 @@ class HabitViewModel(
         polarity: HabitPolarity = HabitPolarity.BUILD,
         stackedAfterHabitId: Long? = null,
         quickStep: Double = 1.0,
-        dailyTargetDecimal: Double? = null
+        dailyTargetDecimal: Double? = null,
+        isHidden: Boolean = false
     ) {
         viewModelScope.launch {
             repository.createHabit(
@@ -619,9 +621,10 @@ class HabitViewModel(
                 polarity = polarity,
                 stackedAfterHabitId = stackedAfterHabitId,
                 quickStep = quickStep,
-                dailyTargetDecimal = dailyTargetDecimal
+                dailyTargetDecimal = dailyTargetDecimal,
+                isHidden = isHidden
             )
-            _snackbarEvents.emit("Habit created")
+            _snackbarEvents.emit(if (isHidden) "Hidden habit created" else "Habit created")
         }
     }
 
@@ -1107,6 +1110,24 @@ class HabitViewModel(
         )
 
     val tasks: StateFlow<List<TaskEntity>> = repository.activeTasks
+        .map { list -> list.filter { !it.isHidden } }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList()
+        )
+
+    // Strictly for the unlocked Private Vault screen only
+    val hiddenHabits: StateFlow<List<HabitWithLogs>> = repository.habitsWithLogs
+        .map { list -> list.filter { it.habit.isHidden } }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList()
+        )
+
+    val hiddenTasks: StateFlow<List<TaskEntity>> = repository.activeTasks
+        .map { list -> list.filter { it.isHidden } }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
@@ -1159,6 +1180,46 @@ class HabitViewModel(
         viewModelScope.launch {
             preferencesRepository.setAssistantShortcutsEnabled(enabled)
         }
+    }
+
+    fun setHabitHidden(habitId: Long, hidden: Boolean) {
+        viewModelScope.launch {
+            repository.setHabitHidden(habitId, hidden)
+            _snackbarEvents.emit(if (hidden) "Moved to Private Vault" else "Restored to Habits")
+        }
+    }
+
+    fun setTaskHidden(taskId: Long, hidden: Boolean) {
+        viewModelScope.launch {
+            repository.setTaskHidden(taskId, hidden)
+            _snackbarEvents.emit(if (hidden) "Moved to Private Vault" else "Restored to Tasks")
+        }
+    }
+
+    fun setVaultUnlockMethod(methodName: String) {
+        viewModelScope.launch {
+            preferencesRepository.setVaultUnlockMethod(methodName)
+        }
+    }
+
+    suspend fun saveVaultCustomPin(pin: String): Boolean {
+        if (!com.example.security.VaultPinHasher.isValidPinFormat(pin)) return false
+        val hashed = com.example.security.VaultPinHasher.hashPin(pin)
+        val encrypted = SecureKeyStore.encrypt(hashed)
+        preferencesRepository.setVaultEncryptedPinHash(encrypted, pin.length)
+        return true
+    }
+
+    fun removeVaultCustomPin() {
+        viewModelScope.launch {
+            preferencesRepository.setVaultEncryptedPinHash(null)
+        }
+    }
+
+    suspend fun verifyVaultPin(pin: String): Boolean {
+        val encrypted = preferencesRepository.getVaultEncryptedPinHash() ?: return false
+        val decoded = SecureKeyStore.decrypt(encrypted) ?: return false
+        return com.example.security.VaultPinHasher.verifyPin(pin, decoded)
     }
 
     fun toggleTaskCompleted(taskId: Long) {

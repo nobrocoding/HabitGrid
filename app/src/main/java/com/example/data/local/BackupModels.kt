@@ -61,7 +61,8 @@ data class BackupHabit(
     val pauseUntilIsoDate: String? = null,
     val stackedAfterHabitId: Long? = null,
     val quickStep: Double = 1.0,
-    val dailyTargetDecimal: Double? = null
+    val dailyTargetDecimal: Double? = null,
+    val isHidden: Boolean = false
 )
 
 @Serializable
@@ -119,5 +120,6 @@ data class BackupTask(
     val isPriority: Boolean = false,
     val isCompleted: Boolean = false,
     val completedAtMillis: Long? = null,
-    val updatedAtMillis: Long = 0L
+    val updatedAtMillis: Long = 0L,
+    val isHidden: Boolean = false
 )

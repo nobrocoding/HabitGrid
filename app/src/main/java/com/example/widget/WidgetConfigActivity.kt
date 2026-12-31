@@ -127,7 +127,7 @@ class WidgetConfigActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 container.habitRepository.seedInitialDataIfNeeded()
                 val activeHabits = container.habitRepository.getAllHabits()
-                    .filter { !it.isArchived }
+                    .filter { !it.isArchived && !it.isHidden }
                     .mapNotNull { container.habitRepository.getHabitWithLogs(it.id) }
                 habitsWithLogs = activeHabits
 

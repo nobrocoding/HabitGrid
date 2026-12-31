@@ -58,7 +58,7 @@ class HabitQuickTileService : TileService() {
     private suspend fun resolvePinnedHabits(container: AppContainer): Pair<List<HabitWithLogs>, Int> {
         val prefs = container.preferencesRepository.getPreferences()
         val allActive = container.habitRepository.habitsWithLogs.first()
-            .filter { !it.habit.isArchived }
+            .filter { !it.habit.isArchived && !it.habit.isHidden }
         if (allActive.isEmpty()) return emptyList<HabitWithLogs>() to 0
 
         val byId = allActive.associateBy { it.habit.id }

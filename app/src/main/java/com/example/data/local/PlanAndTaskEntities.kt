@@ -42,7 +42,9 @@ data class TaskEntity(
     val externalListId: String? = null,
     val updatedAtMillis: Long = System.currentTimeMillis(),
     /** Soft-delete tombstone for conflict-free two-way sync merging. */
-    val isDeleted: Boolean = false
+    val isDeleted: Boolean = false,
+    /** When true, excluded from main Tasks views, search, and backups show it as hidden. */
+    val isHidden: Boolean = false
 ) {
     fun dueLocalDate(): LocalDate? = dueEpochDay?.let { LocalDate.ofEpochDay(it) }
 

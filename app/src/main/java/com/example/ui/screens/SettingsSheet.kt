@@ -151,7 +151,8 @@ fun SettingsBottomSheet(
     onReplayWelcomeTour: () -> Unit = {},
     onSubtleMotivationChange: (Boolean) -> Unit = {},
     onTasksFeatureEnabledChange: (Boolean) -> Unit = {},
-    onAssistantShortcutsEnabledChange: (Boolean) -> Unit = {}
+    onAssistantShortcutsEnabledChange: (Boolean) -> Unit = {},
+    onOpenPrivateVault: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val highContrast = LocalHighContrast.current
@@ -246,7 +247,8 @@ fun SettingsBottomSheet(
                 onReplayWelcomeTour = onReplayWelcomeTour,
                 onSubtleMotivationChange = onSubtleMotivationChange,
                 onTasksFeatureEnabledChange = onTasksFeatureEnabledChange,
-                onAssistantShortcutsEnabledChange = onAssistantShortcutsEnabledChange
+                onAssistantShortcutsEnabledChange = onAssistantShortcutsEnabledChange,
+                onOpenPrivateVault = onOpenPrivateVault
             )
         }
     }
@@ -288,7 +290,8 @@ fun SettingsContentSections(
     onReplayWelcomeTour: () -> Unit = {},
     onSubtleMotivationChange: (Boolean) -> Unit = {},
     onTasksFeatureEnabledChange: (Boolean) -> Unit = {},
-    onAssistantShortcutsEnabledChange: (Boolean) -> Unit = {}
+    onAssistantShortcutsEnabledChange: (Boolean) -> Unit = {},
+    onOpenPrivateVault: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -857,6 +860,33 @@ fun SettingsContentSections(
                 },
                 testTag = "hide_recents_switch"
             )
+            // Discreet, low-profile Private Vault entry (no count, no badge, no hint)
+            Spacer(modifier = Modifier.height(6.dp))
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (highContrast) 1f else 0.45f)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(onClick = onOpenPrivateVault)
+                    .padding(vertical = 12.dp, horizontal = 2.dp)
+                    .testTag("open_private_vault_row"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "Private Vault",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 

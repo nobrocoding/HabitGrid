@@ -250,7 +250,8 @@ class HabitRepository(
         polarity: HabitPolarity = HabitPolarity.BUILD,
         stackedAfterHabitId: Long? = null,
         quickStep: Double = 1.0,
-        dailyTargetDecimal: Double? = null
+        dailyTargetDecimal: Double? = null,
+        isHidden: Boolean = false
     ): Long {
         val nextSort = dao.getMaxSortOrder() + 1
         val safeDecimalTarget = if (trackingType == TrackingType.BINARY) null
@@ -293,6 +294,7 @@ class HabitRepository(
                 scheduleType = scheduleType,
                 scheduleTargetCount = normalizedScheduleCount,
                 polarity = polarity,
+                isHidden = isHidden,
                 stackedAfterHabitId = validParentId,
                 quickStep = if (trackingType == TrackingType.BINARY) 1.0 else safeQuickStep,
                 dailyTargetDecimal = storedDecimalTarget
@@ -378,6 +380,15 @@ class HabitRepository(
         if (orderedIds.isEmpty()) return
         dao.reorderHabits(orderedIds)
         onDataMutated()
+    }
+
+    suspend fun setHabitHidden(habitId: Long, hidden: Boolean) {
+        dao.setHabitHidden(habitId, hidden)
+        onDataMutated()
+    }
+
+    suspend fun setTaskHidden(taskId: Long, hidden: Boolean) {
+        dao.setTaskHidden(taskId, hidden)
     }
 
     /**
@@ -645,7 +656,8 @@ class HabitRepository(
                     pauseUntilIsoDate = h.pauseUntilEpochDay?.let { LocalDate.ofEpochDay(it).toString() },
                     stackedAfterHabitId = h.stackedAfterHabitId,
                     quickStep = h.effectiveQuickStep(),
-                    dailyTargetDecimal = h.dailyTargetDecimal
+                    dailyTargetDecimal = h.dailyTargetDecimal,
+                    isHidden = h.isHidden
                 )
             },
             logs = logs.map { l ->
@@ -703,7 +715,8 @@ class HabitRepository(
                     isPriority = t.isPriority,
                     isCompleted = t.isCompleted,
                     completedAtMillis = t.completedAtMillis,
-                    updatedAtMillis = t.updatedAtMillis
+                    updatedAtMillis = t.updatedAtMillis,
+                    isHidden = t.isHidden
                 )
             },
             preferences = BackupPreferences(
@@ -804,7 +817,8 @@ class HabitRepository(
                     pauseUntilEpochDay = bh.pauseUntilIsoDate?.let { runCatching { LocalDate.parse(it).toEpochDay() }.getOrNull() },
                     stackedAfterHabitId = bh.stackedAfterHabitId?.takeIf { it in validHabitIds },
                     quickStep = if (bh.quickStep > 0.0) bh.quickStep else 1.0,
-                    dailyTargetDecimal = bh.dailyTargetDecimal?.takeIf { it > 0.0 }
+                    dailyTargetDecimal = bh.dailyTargetDecimal?.takeIf { it > 0.0 },
+                    isHidden = bh.isHidden
                 )
             }
             val incomingLogs = payload.logs.mapNotNull { bl ->
@@ -882,7 +896,8 @@ class HabitRepository(
                     isPriority = bt.isPriority,
                     isCompleted = bt.isCompleted,
                     completedAtMillis = bt.completedAtMillis,
-                    updatedAtMillis = bt.updatedAtMillis
+                    updatedAtMillis = bt.updatedAtMillis,
+                    isHidden = bt.isHidden
                 )
             }
 
