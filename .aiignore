@@ -8,3 +8,7 @@ PRIVACY.md
 SECURITY.md
 .aiignore
 app/src/main/res/mipmap-*/ic_launcher*.png
+
+# Never save or commit uploaded reference screenshots
+public/assets/aistudio/
+public/
