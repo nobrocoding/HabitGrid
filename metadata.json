@@ -1,0 +1,6 @@
+{
+  "name": "HabitGrid",
+  "description": "An offline-first Material 3 habit tracker with interactive contribution heatmaps, streaks, JSON backup, and home screen widgets.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

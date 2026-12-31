@@ -1,0 +1,175 @@
+package com.example.data.local
+
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+import com.example.domain.UnitCatalog
+import kotlinx.serialization.Serializable
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.util.Locale
+
+@Serializable
+enum class TrackingType {
+    BINARY,
+    COUNTABLE
+}
+
+@Serializable
+enum class ScheduleType(val label: String, val shortLabel: String) {
+    DAILY("Daily", "Daily"),
+    SPECIFIC_DAYS("Specific Days", "Days"),
+    TIMES_PER_WEEK("X Times / Week", "×/wk"),
+    TIMES_PER_MONTH("X Times / Month", "×/mo"),
+    INTERVAL("Every N Days", "Interval")
+}
+
+@Serializable
+enum class HabitPolarity(val label: String) {
+    BUILD("Build"),
+    QUIT("Quit / Avoid")
+}
+
+private val habitTimeFormatter = DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault())
+
+@Entity(tableName = "habits")
+data class HabitEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val name: String,
+    val description: String = "",
+    val iconKey: String = "check_circle",
+    val colorArgb: Long = 0xFF2E7D52L,
+    val trackingType: TrackingType = TrackingType.BINARY,
+    val dailyTarget: Int = 1,
+    val unit: String = "",
+    val isArchived: Boolean = false,
+    val sortOrder: Int = 0,
+    val createdAtEpochDay: Long,
+    val highestRewardedMilestone: Int = 0,
+    val scheduledHour: Int? = null,
+    val scheduledMinute: Int? = null,
+    /** 7-bit mask: bit 0 = MONDAY .. bit 6 = SUNDAY. 127 = every day. */
+    val scheduledDaysMask: Int = ALL_DAYS_MASK,
+    val reminderEnabled: Boolean = false,
+    val scheduleType: ScheduleType = ScheduleType.DAILY,
+    /** Used for TIMES_PER_WEEK (1..6), TIMES_PER_MONTH (1..28), or INTERVAL (every N days, 2..30). */
+    val scheduleTargetCount: Int = 3,
+    val polarity: HabitPolarity = HabitPolarity.BUILD,
+    val isPaused: Boolean = false,
+    val pausedSinceEpochDay: Long? = null,
+    val pauseUntilEpochDay: Long? = null,
+    /** Optional ID of the active habit that precedes this habit in a stack ("After X -> Do Y"). */
+    val stackedAfterHabitId: Long? = null,
+    /** Increment/decrement step per `+`/`-` tap for countable/measurable habits (e.g., 250 for ml, 0.5 for L). */
+    val quickStep: Double = 1.0,
+    /** Optional decimal daily target/limit (takes precedence over [dailyTarget] when positive). */
+    val dailyTargetDecimal: Double? = null
+) {
+    fun effectiveDailyTarget(): Double =
+        if (trackingType == TrackingType.BINARY) 1.0
+        else dailyTargetDecimal?.takeIf { it > 0.0 } ?: dailyTarget.coerceAtLeast(1).toDouble()
+
+    fun effectiveQuickStep(): Double =
+        if (quickStep.isNaN() || quickStep.isInfinite() || quickStep <= 0.0) 1.0 else quickStep
+    val hasScheduledTime: Boolean
+        get() = scheduledHour != null && scheduledMinute != null
+
+    val isQuitHabit: Boolean
+        get() = polarity == HabitPolarity.QUIT
+
+    fun isScheduledOnDay(dayOfWeek: DayOfWeek): Boolean {
+        val bit = 1 shl (dayOfWeek.value - 1)
+        return (scheduledDaysMask and bit) != 0
+    }
+
+    /**
+     * Returns whether this habit is explicitly scheduled on [date] according to its [scheduleType].
+     * For TIMES_PER_WEEK and TIMES_PER_MONTH, every day is eligible until the period quota is met.
+     */
+    fun isScheduledOnDate(date: LocalDate): Boolean = when (scheduleType) {
+        ScheduleType.DAILY -> true
+        ScheduleType.SPECIFIC_DAYS -> isScheduledOnDay(date.dayOfWeek)
+        ScheduleType.TIMES_PER_WEEK -> true
+        ScheduleType.TIMES_PER_MONTH -> true
+        ScheduleType.INTERVAL -> {
+            val interval = scheduleTargetCount.coerceAtLeast(2)
+            val delta = date.toEpochDay() - createdAtEpochDay
+            Math.floorMod(delta, interval.toLong()) == 0L
+        }
+    }
+
+    fun isPausedOn(date: LocalDate, globalVacationEnabled: Boolean = false, globalVacationSinceEpochDay: Long? = null): Boolean {
+        val epoch = date.toEpochDay()
+        if (globalVacationEnabled) {
+            if (globalVacationSinceEpochDay == null || epoch >= globalVacationSinceEpochDay) {
+                return true
+            }
+        }
+        if (!isPaused) return false
+        val start = pausedSinceEpochDay ?: return true
+        val end = pauseUntilEpochDay
+        return if (end != null) epoch in start..end else epoch >= start
+    }
+
+    fun isCurrentlyPaused(today: LocalDate = LocalDate.now(), globalVacationEnabled: Boolean = false): Boolean {
+        if (globalVacationEnabled) return true
+        if (!isPaused) return false
+        val end = pauseUntilEpochDay
+        return end == null || today.toEpochDay() <= end
+    }
+
+    fun scheduleBadgeLabel(weekStartDay: DayOfWeek = DayOfWeek.MONDAY): String? = when (scheduleType) {
+        ScheduleType.DAILY -> null
+        ScheduleType.SPECIFIC_DAYS -> {
+            when (scheduledDaysMask and ALL_DAYS_MASK) {
+                ALL_DAYS_MASK -> null
+                WEEKDAYS_MASK -> "Weekdays"
+                WEEKENDS_MASK -> "Weekends"
+                else -> {
+                    val ordered = List(7) { offset -> weekStartDay.plus(offset.toLong()) }
+                    val selected = ordered.filter { isScheduledOnDay(it) }
+                    if (selected.isEmpty()) null
+                    else selected.joinToString(" · ") { it.getDisplayName(TextStyle.SHORT, Locale.getDefault()) }
+                }
+            }
+        }
+        ScheduleType.TIMES_PER_WEEK -> "${scheduleTargetCount.coerceIn(1, 6)}× / week"
+        ScheduleType.TIMES_PER_MONTH -> "${scheduleTargetCount.coerceIn(1, 28)}× / month"
+        ScheduleType.INTERVAL -> "Every ${scheduleTargetCount.coerceAtLeast(2)} days"
+    }
+
+    fun polarityBadgeLabel(): String? = when {
+        polarity == HabitPolarity.BUILD -> null
+        trackingType == TrackingType.BINARY -> "Avoid"
+        else -> {
+            val target = effectiveDailyTarget()
+            val formatted = UnitCatalog.formatAmount(target, unit, maxChars = 12)
+            "Limit: $formatted"
+        }
+    }
+
+    fun formattedScheduledTime(): String? {
+        val h = scheduledHour ?: return null
+        val m = scheduledMinute ?: return null
+        return runCatching { LocalTime.of(h.coerceIn(0, 23), m.coerceIn(0, 59)).format(habitTimeFormatter) }.getOrNull()
+    }
+
+    companion object {
+        const val ALL_DAYS_MASK = 0b1111111 // 127
+        const val WEEKDAYS_MASK = 0b0011111 // Mon..Fri
+        const val WEEKENDS_MASK = 0b1100000 // Sat..Sun
+
+        fun toggleDayBit(mask: Int, dayOfWeek: DayOfWeek): Int {
+            val bit = 1 shl (dayOfWeek.value - 1)
+            val next = mask xor bit
+            return if (next == 0) mask else next // Require at least 1 active day
+        }
+
+        fun isDaySelected(mask: Int, dayOfWeek: DayOfWeek): Boolean {
+            val bit = 1 shl (dayOfWeek.value - 1)
+            return (mask and bit) != 0
+        }
+    }
+}

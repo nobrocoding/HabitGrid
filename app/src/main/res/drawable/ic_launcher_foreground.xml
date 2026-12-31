@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 74dp item puts the 60.4% inner 4x4 grid at ~44.7dp (diagonal 63.1dp < 66dp safe zone) -->
+    <item
+        android:width="74dp"
+        android:height="74dp"
+        android:drawable="@drawable/ic_launcher_art"
+        android:gravity="center" />
+</layer-list>

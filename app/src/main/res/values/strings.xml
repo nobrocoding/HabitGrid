@@ -1,0 +1,24 @@
+<resources>
+    <string name="app_name">HabitGrid</string>
+    <string name="widget_description">Customizable per-habit heatmap, streak badge, frosted style, and quick-log button.</string>
+    <string name="widget_config_title">Customize Habit Widget</string>
+    <string name="widget_empty_state">Tap to pick a habit</string>
+    <string name="action_new_habit">New Habit</string>
+    <string name="action_settings">Settings</string>
+    <string name="action_back">Back</string>
+    <string name="action_edit">Edit</string>
+    <string name="action_save">Save</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_archive">Archive</string>
+    <string name="action_unarchive">Restore</string>
+    <string name="filter_all">All</string>
+    <string name="filter_active">Active</string>
+    <string name="filter_archived">Archived</string>
+    <string name="tracking_binary">Yes / No</string>
+    <string name="tracking_countable">Countable</string>
+    <string name="qs_tile_label">HabitGrid</string>
+    <string name="qs_tile_config_title">Quick Settings Tile</string>
+    <string name="app_lock_prompt_title">Unlock HabitGrid</string>
+    <string name="app_lock_prompt_subtitle">Verify your identity to view your habits</string>
+</resources>

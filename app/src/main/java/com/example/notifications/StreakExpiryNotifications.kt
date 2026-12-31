@@ -1,0 +1,259 @@
+package com.example.notifications
+
+import android.Manifest
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.example.MainActivity
+import com.example.R
+import com.example.data.local.AppDatabase
+import com.example.data.local.HabitExceptionEntity
+import com.example.data.local.HabitWithLogs
+import com.example.data.local.PreferencesRepository
+import com.example.domain.ExceptionResolver
+import com.example.domain.StreakCalculator
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+
+object StreakExpiryNotifications {
+    const val CHANNEL_ID = "streak_expiry_warnings"
+    const val EXTRA_HABIT_ID = "extra_habit_id"
+    const val EXTRA_HABIT_NAME = "extra_habit_name"
+
+    fun hasNotificationPermission(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            NotificationManagerCompat.from(context).areNotificationsEnabled()
+        }
+    }
+
+    fun ensureChannel(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val existing = manager.getNotificationChannel(CHANNEL_ID)
+        if (existing != null) return
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "Streak Expiry Warnings",
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = "Alerts 1 hour before a habit's daily streak expires."
+        }
+        manager.createNotificationChannel(channel)
+    }
+
+    /**
+     * Schedules a single 1-hour-before-midnight warning per active habit that currently has
+     * an active streak and is still incomplete today. Automatically cancels completed/archived habits.
+     */
+    fun syncAlarms(
+        context: Context,
+        habitsWithLogs: List<HabitWithLogs>,
+        enabled: Boolean,
+        today: LocalDate = LocalDate.now(),
+        weekStartDay: DayOfWeek = DayOfWeek.MONDAY,
+        globalVacationEnabled: Boolean = false,
+        globalVacationSinceEpochDay: Long? = null,
+        exceptions: List<HabitExceptionEntity> = emptyList()
+    ) {
+        val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
+        val todayEpoch = today.toEpochDay()
+        val warningTime = today.atTime(23, 0)
+            .atZone(ZoneId.systemDefault())
+            .toInstant()
+            .toEpochMilli()
+        val nowMillis = System.currentTimeMillis()
+        val notificationManager = NotificationManagerCompat.from(context)
+
+        for (hwl in habitsWithLogs) {
+            val habit = hwl.habit
+            val requestCode = (habit.id.toInt() and 0x7FFFFFFF) + 1000
+            val pendingIntent = buildPendingIntent(context, habit.id, habit.name, requestCode)
+
+            val logsMap = StreakCalculator.logEntitiesByEpochDay(hwl.logs)
+            val isPaused = habit.isPausedOn(today, globalVacationEnabled, globalVacationSinceEpochDay)
+            val isException = ExceptionResolver.isCoveredByException(habit, today, exceptions)
+            val isDue = StreakCalculator.isDueToday(
+                habit = habit,
+                logsByDay = logsMap,
+                today = today,
+                weekStartDay = weekStartDay,
+                globalVacationEnabled = globalVacationEnabled,
+                globalVacationSinceEpochDay = globalVacationSinceEpochDay,
+                exceptions = exceptions
+            )
+            val isDoneToday = StreakCalculator.isSatisfied(habit, logsMap[todayEpoch])
+            val activeStreak = StreakCalculator.calculateCurrentStreakFromLogs(
+                habit = habit,
+                logsByDay = logsMap,
+                today = today,
+                weekStartDay = weekStartDay,
+                globalVacationEnabled = globalVacationEnabled,
+                globalVacationSinceEpochDay = globalVacationSinceEpochDay,
+                exceptions = exceptions
+            )
+
+            val shouldSchedule = enabled &&
+                !habit.isArchived &&
+                !isPaused &&
+                !isException &&
+                isDue &&
+                !habit.isQuitHabit &&
+                !isDoneToday &&
+                activeStreak > 0 &&
+                hasNotificationPermission(context)
+
+            if (!shouldSchedule) {
+                alarmManager.cancel(pendingIntent)
+                notificationManager.cancel(requestCode)
+            } else if (warningTime > nowMillis) {
+                runCatching {
+                    alarmManager.setAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        warningTime,
+                        pendingIntent
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelForHabit(context: Context, habitId: Long) {
+        val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
+        val requestCode = (habitId.toInt() and 0x7FFFFFFF) + 1000
+        val pendingIntent = buildPendingIntent(context, habitId, "", requestCode)
+        alarmManager.cancel(pendingIntent)
+        NotificationManagerCompat.from(context).cancel(requestCode)
+    }
+
+    fun cancelAll(context: Context, habitIds: List<Long>) {
+        habitIds.forEach { cancelForHabit(context, it) }
+    }
+
+    private fun buildPendingIntent(
+        context: Context,
+        habitId: Long,
+        habitName: String,
+        requestCode: Int
+    ): PendingIntent {
+        val intent = Intent(context, StreakExpiryReceiver::class.java).apply {
+            putExtra(EXTRA_HABIT_ID, habitId)
+            putExtra(EXTRA_HABIT_NAME, habitName)
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    fun postWarningNotification(context: Context, habitId: Long, habitName: String) {
+        if (!hasNotificationPermission(context)) return
+        ensureChannel(context)
+
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_OPEN_HABIT_ID, habitId)
+        }
+        val contentIntent = PendingIntent.getActivity(
+            context,
+            (habitId.toInt() and 0x7FFFFFFF) + 5000,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val message = "Hey, your streak is about to expire! If you don't complete $habitName in the next 1 hour, you'll lose your habit and the streak will get destroyed."
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setContentTitle("1 hour left for $habitName")
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setAutoCancel(true)
+            .setContentIntent(contentIntent)
+            .build()
+
+        val notificationId = (habitId.toInt() and 0x7FFFFFFF) + 1000
+        runCatching {
+            NotificationManagerCompat.from(context).notify(notificationId, notification)
+        }
+    }
+}
+
+class StreakExpiryReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val habitId = intent.getLongExtra(StreakExpiryNotifications.EXTRA_HABIT_ID, -1L)
+        if (habitId <= 0L) return
+        val fallbackName = intent.getStringExtra(StreakExpiryNotifications.EXTRA_HABIT_NAME).orEmpty()
+
+        val pendingResult = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val prefs = PreferencesRepository(context).getPreferences()
+                if (!prefs.expiryNotificationsEnabled) return@launch
+
+                val dao = AppDatabase.getInstance(context).habitDao()
+                val hwl = dao.getHabitWithLogs(habitId) ?: return@launch
+                if (hwl.habit.isArchived) return@launch
+
+                val today = LocalDateTime.now().toLocalDate()
+                val exceptionsList = dao.getAllExceptions()
+                if (prefs.vacationModeEnabled ||
+                    hwl.habit.isPausedOn(today, prefs.vacationModeEnabled, prefs.vacationSinceEpochDay) ||
+                    ExceptionResolver.isCoveredByException(hwl.habit, today, exceptionsList)
+                ) {
+                    return@launch
+                }
+                if (hwl.habit.isQuitHabit) return@launch
+                val logsMap = StreakCalculator.logEntitiesByEpochDay(hwl.logs)
+                val isDue = StreakCalculator.isDueToday(
+                    habit = hwl.habit,
+                    logsByDay = logsMap,
+                    today = today,
+                    weekStartDay = prefs.weekStartDay.dayOfWeek,
+                    globalVacationEnabled = prefs.vacationModeEnabled,
+                    globalVacationSinceEpochDay = prefs.vacationSinceEpochDay,
+                    exceptions = exceptionsList
+                )
+                if (!isDue) return@launch
+                val doneToday = StreakCalculator.isSatisfied(hwl.habit, logsMap[today.toEpochDay()])
+                val streak = StreakCalculator.calculateCurrentStreakFromLogs(
+                    habit = hwl.habit,
+                    logsByDay = logsMap,
+                    today = today,
+                    weekStartDay = prefs.weekStartDay.dayOfWeek,
+                    globalVacationEnabled = prefs.vacationModeEnabled,
+                    globalVacationSinceEpochDay = prefs.vacationSinceEpochDay,
+                    exceptions = exceptionsList
+                )
+                if (!doneToday && streak > 0) {
+                    StreakExpiryNotifications.postWarningNotification(
+                        context = context,
+                        habitId = habitId,
+                        habitName = hwl.habit.name.ifBlank { fallbackName }
+                    )
+                }
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+}

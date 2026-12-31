@@ -1,0 +1,312 @@
+package com.example.ui.components
+
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.data.local.TaskEntity
+import com.example.data.local.TaskListEntity
+import com.example.domain.PlanAndTasksDomain
+import java.time.LocalDate
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TaskEditorSheet(
+    existingTask: TaskEntity?,
+    taskLists: List<TaskListEntity>,
+    today: LocalDate,
+    initialDueEpochDay: Long? = today.toEpochDay(),
+    initialListId: Long? = null,
+    onDismiss: () -> Unit,
+    onSave: (TaskEntity) -> Unit,
+    onDelete: (Long) -> Unit,
+    onScheduleOnPlan: ((TaskEntity) -> Unit)? = null
+) {
+    val context = LocalContext.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val effectiveLists = remember(taskLists) {
+        taskLists.ifEmpty { listOf(TaskListEntity(id = 1L, name = "My Tasks", isDefault = true)) }
+    }
+
+    var title by remember { mutableStateOf(existingTask?.title ?: "") }
+    var notes by remember { mutableStateOf(existingTask?.notes ?: "") }
+    var listId by remember {
+        mutableStateOf(
+            existingTask?.listId
+                ?: initialListId
+                ?: effectiveLists.firstOrNull { it.isDefault }?.id
+                ?: effectiveLists.first().id
+        )
+    }
+    var dueEpochDay by remember { mutableStateOf(existingTask?.dueEpochDay ?: initialDueEpochDay) }
+    var dueMinutes by remember { mutableStateOf(existingTask?.dueMinutes) }
+    var isPriority by remember { mutableStateOf(existingTask?.isPriority ?: false) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (existingTask == null) "New Task" else "Edit Task",
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
+                )
+                if (existingTask != null) {
+                    IconButton(
+                        onClick = {
+                            onDelete(existingTask.id)
+                            onDismiss()
+                        },
+                        modifier = Modifier.testTag("delete_task_button")
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete task", tint = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                label = { Text("Task title") },
+                placeholder = { Text("Buy groceries, send email...") },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("task_title_input")
+            )
+
+            Text(
+                text = "List",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                effectiveLists.forEach { list ->
+                    FilterChip(
+                        selected = listId == list.id,
+                        onClick = { listId = list.id },
+                        label = { Text(list.name, fontWeight = FontWeight.SemiBold) }
+                    )
+                }
+            }
+
+            Text(
+                text = "Due Date",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            val todayEpoch = today.toEpochDay()
+            val tomorrowEpoch = today.plusDays(1).toEpochDay()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = dueEpochDay == todayEpoch,
+                    onClick = { dueEpochDay = todayEpoch },
+                    label = { Text("Today") }
+                )
+                FilterChip(
+                    selected = dueEpochDay == tomorrowEpoch,
+                    onClick = { dueEpochDay = tomorrowEpoch },
+                    label = { Text("Tomorrow") }
+                )
+                FilterChip(
+                    selected = dueEpochDay == null,
+                    onClick = {
+                        dueEpochDay = null
+                        dueMinutes = null
+                    },
+                    label = { Text("Anytime") }
+                )
+                FilterChip(
+                    selected = dueEpochDay != null && dueEpochDay != todayEpoch && dueEpochDay != tomorrowEpoch,
+                    onClick = {
+                        val base = dueEpochDay?.let { LocalDate.ofEpochDay(it) } ?: today
+                        DatePickerDialog(
+                            context,
+                            { _, y, m, d -> dueEpochDay = LocalDate.of(y, m + 1, d).toEpochDay() },
+                            base.year,
+                            base.monthValue - 1,
+                            base.dayOfMonth
+                        ).show()
+                    },
+                    leadingIcon = { Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = {
+                        val label = dueEpochDay?.takeIf { it != todayEpoch && it != tomorrowEpoch }
+                            ?.let { PlanAndTasksDomain.formatShortDate(LocalDate.ofEpochDay(it)) }
+                            ?: "Pick Date"
+                        Text(label)
+                    }
+                )
+            }
+
+            if (dueEpochDay != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    FilterChip(
+                        selected = dueMinutes != null,
+                        onClick = {
+                            val current = dueMinutes ?: (9 * 60)
+                            TimePickerDialog(
+                                context,
+                                { _, h, m -> dueMinutes = h * 60 + m },
+                                current / 60,
+                                current % 60,
+                                false
+                            ).show()
+                        },
+                        leadingIcon = { Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text(dueMinutes?.let { PlanAndTasksDomain.formatMinutesOfDay(it) } ?: "Add time") }
+                    )
+                    if (dueMinutes != null) {
+                        TextButton(onClick = { dueMinutes = null }) {
+                            Text("Clear time")
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.Flag, contentDescription = null, tint = if (isPriority) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = "Priority task",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                }
+                Switch(checked = isPriority, onCheckedChange = { isPriority = it })
+            }
+
+            OutlinedTextField(
+                value = notes,
+                onValueChange = { notes = it },
+                label = { Text("Notes (optional)") },
+                minLines = 2,
+                maxLines = 4,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (existingTask != null && onScheduleOnPlan != null) {
+                OutlinedButton(
+                    onClick = {
+                        onScheduleOnPlan(existingTask)
+                        onDismiss()
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("task_schedule_on_plan_button")
+                ) {
+                    Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text("Schedule on Plan", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) {
+                    Text("Cancel")
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                Button(
+                    onClick = {
+                        val saved = (existingTask ?: TaskEntity(title = "")).copy(
+                            listId = listId,
+                            title = title.trim().ifBlank { "Untitled task" },
+                            notes = notes.trim(),
+                            dueEpochDay = dueEpochDay,
+                            dueMinutes = dueMinutes,
+                            isPriority = isPriority
+                        )
+                        onSave(saved)
+                        onDismiss()
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("save_task_button")
+                ) {
+                    Text(if (existingTask == null) "Add Task" else "Save", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}

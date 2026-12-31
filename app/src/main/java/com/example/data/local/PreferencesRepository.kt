@@ -1,0 +1,728 @@
+package com.example.data.local
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.ai.GeminiModelOption
+import com.example.domain.UnitCatalog
+import com.example.widget.WidgetConfig
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.YearMonth
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "habitgrid_prefs")
+
+enum class ThemeMode(val label: String) {
+    LIGHT("Light"),
+    DARK("Dark"),
+    SYSTEM("System")
+}
+
+/**
+ * 3-mode view switcher on the Habits screen:
+ * - WEEKLY: 7-day interactive weekly tile row
+ * - MONTHLY: Current month calendar heatmap
+ * - YEARLY: Full-year 52-week contribution heatmap
+ */
+enum class GridDensity(
+    val label: String,
+    val weekCount: Int,
+    val tileSizeDp: Int,
+    val tileSpacingDp: Float
+) {
+    WEEKLY("Weekly", weekCount = 1, tileSizeDp = 34, tileSpacingDp = 6f),
+    MONTHLY("Monthly", weekCount = 5, tileSizeDp = 16, tileSpacingDp = 4f),
+    YEARLY("Yearly", weekCount = 52, tileSizeDp = 11, tileSpacingDp = 2.5f);
+
+    companion object {
+        fun fromName(name: String?): GridDensity = when (name) {
+            "WEEKLY", "WEEK" -> WEEKLY
+            "MONTHLY", "HEATMAP", "TWELVE_WEEK", "COMFORT", "MEASURE" -> MONTHLY
+            "YEARLY", "TICK", "COMPACT" -> YEARLY
+            else -> MONTHLY
+        }
+    }
+}
+
+/**
+ * The 6 curated Compass X Material 3 tonal palettes.
+ */
+enum class SeedPalette(val key: String, val label: String, val description: String) {
+    VERMILION("vermilion", "Vermilion", "Warm red-orange"),
+    BOTANICAL("botanical", "Botanical", "Organic sage green"),
+    COBALT("cobalt", "Cobalt", "Technical royal blue"),
+    TERRACOTTA("terracotta", "Terracotta", "Earthy muted clay"),
+    ULTRAVIOLET("ultraviolet", "Ultraviolet", "Modern violet indigo"),
+    MONOCHROME("monochrome", "Monochrome", "Minimal neutral");
+
+    companion object {
+        fun fromKey(key: String?): SeedPalette = when (key) {
+            "vermilion" -> VERMILION
+            "botanical", "sage" -> BOTANICAL
+            "cobalt", "ocean" -> COBALT
+            "terracotta" -> TERRACOTTA
+            "ultraviolet", "lavender" -> ULTRAVIOLET
+            "monochrome" -> MONOCHROME
+            else -> BOTANICAL
+        }
+    }
+}
+
+enum class WeekStartDay(val label: String, val shortLabel: String, val dayOfWeek: DayOfWeek) {
+    MONDAY("Monday", "Mon", DayOfWeek.MONDAY),
+    SUNDAY("Sunday", "Sun", DayOfWeek.SUNDAY),
+    SATURDAY("Saturday", "Sat", DayOfWeek.SATURDAY);
+
+    companion object {
+        fun fromName(name: String?): WeekStartDay =
+            entries.firstOrNull { it.name == name } ?: MONDAY
+    }
+}
+
+enum class AppLockTimeout(val label: String, val shortLabel: String, val timeoutMillis: Long) {
+    IMMEDIATE("Immediately", "Now", 0L),
+    ONE_MINUTE("After 1 min", "1m", 60_000L),
+    FIVE_MINUTES("After 5 min", "5m", 300_000L),
+    FIFTEEN_MINUTES("After 15 min", "15m", 900_000L);
+
+    companion object {
+        fun fromName(name: String?): AppLockTimeout =
+            entries.firstOrNull { it.name == name } ?: IMMEDIATE
+    }
+}
+
+data class UserPreferences(
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val useDynamicColor: Boolean = false,
+    val seedPalette: SeedPalette = SeedPalette.BOTANICAL,
+    val highContrastEnabled: Boolean = false,
+    val gridDensity: GridDensity = GridDensity.MONTHLY,
+    val weekStartDay: WeekStartDay = WeekStartDay.MONDAY,
+    val expiryNotificationsEnabled: Boolean = false,
+    val celebrationSoundEnabled: Boolean = true,
+    val confettiEnabled: Boolean = true,
+    val hapticsEnabled: Boolean = true,
+    val hasSeededInitialData: Boolean = false,
+    // Optional Gemini API Insights (local-only by default; key stored encrypted via Android Keystore)
+    val aiLocalOnlyMode: Boolean = true,
+    val aiHasApiKey: Boolean = false,
+    val aiDailyTokenLimit: Int = 10_000,
+    val aiMonthlyTokenLimit: Int = 100_000,
+    val aiDailyTokensUsed: Int = 0,
+    val aiMonthlyTokensUsed: Int = 0,
+    val aiLastDailyResetEpochDay: Long = LocalDate.now().toEpochDay(),
+    val aiLastMonthlyResetYm: String = YearMonth.now().toString(),
+    val aiRpmLimit: Int = 5,
+    val aiRecentRequestTimestamps: List<Long> = emptyList(),
+    // Customizable Gemini model picker (persisted alongside encrypted key)
+    val aiSelectedModelId: String = "gemini-2.5-flash",
+    val aiSelectedModelDisplayName: String = "Gemini 2.5 Flash",
+    val aiAvailableModelsCache: List<GeminiModelOption> = emptyList(),
+    // Global Vacation Mode pauses all active habits at once
+    val vacationModeEnabled: Boolean = false,
+    val vacationSinceEpochDay: Long? = null,
+    // User-created custom units for countable/measurable habits
+    val customUnits: List<String> = emptyList(),
+    // First-launch Welcome Tour state
+    val hasCompletedWelcomeTour: Boolean = false,
+    // Biometric / PIN App Lock (device-local only, zero password storage)
+    val appLockEnabled: Boolean = false,
+    val appLockTimeout: AppLockTimeout = AppLockTimeout.IMMEDIATE,
+    val hideRecentsPreview: Boolean = false,
+    // Android Quick Settings Tile (up to 3 pinned habit IDs)
+    val quickTileHabitIds: List<Long> = emptyList(),
+    val quickTileActiveIndex: Int = 0,
+    // Automatic Monthly & Yearly Wrapped prompt seen flags ("YYYY-MM" and "YYYY")
+    val seenMonthlyWrappedPrompts: Set<String> = emptySet(),
+    val seenYearlyWrappedPrompts: Set<String> = emptySet(),
+    // AI Motivation Lines (OFF by default, strictly powered by user's Gemini API key)
+    val subtleMotivationEnabled: Boolean = false,
+    val cachedDailyMotivationLine: String? = null,
+    val cachedDailyMotivationEpochDay: Long? = null,
+    val cachedDailyMotivationContext: String? = null,
+    val lastMotivationLine: String? = null,
+    // Plan evening Wind Down anchor
+    val windDownEnabled: Boolean = true,
+    val windDownHour: Int = 22,
+    val windDownMinute: Int = 0,
+    // Phone Local Calendar (CalendarContract) integration
+    val phoneCalendarEnabled: Boolean = false,
+    val phoneCalendarTwoWayWriteEnabled: Boolean = false,
+    val phoneSelectedCalendarIds: Set<String> = emptySet(),
+    val phoneAvailableCalendarsJson: String = "[]",
+    val phoneCalendarLastSyncMillis: Long? = null,
+    val phoneCalendarSyncStatus: String = ""
+)
+
+class PreferencesRepository(
+    private val context: Context,
+    private val onWidgetPrefsMutated: (suspend () -> Unit)? = null
+) {
+
+    private val widgetJson = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    private object Keys {
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val USE_DYNAMIC_COLOR = booleanPreferencesKey("use_dynamic_color")
+        val SEED_PALETTE = stringPreferencesKey("seed_palette")
+        val HIGH_CONTRAST = booleanPreferencesKey("high_contrast_enabled")
+        val GRID_DENSITY = stringPreferencesKey("grid_density")
+        val WEEK_START_DAY = stringPreferencesKey("week_start_day")
+        val EXPIRY_NOTIFICATIONS = booleanPreferencesKey("expiry_notifications_enabled")
+        val CELEBRATION_SOUND = booleanPreferencesKey("celebration_sound_enabled")
+        val CONFETTI_ENABLED = booleanPreferencesKey("confetti_enabled")
+        val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
+        val HAS_SEEDED_INITIAL_DATA = booleanPreferencesKey("has_seeded_initial_data")
+
+        val AI_LOCAL_ONLY = booleanPreferencesKey("ai_local_only_mode")
+        val AI_ENCRYPTED_KEY = stringPreferencesKey("ai_encrypted_gemini_key")
+        val AI_DAILY_TOKEN_LIMIT = intPreferencesKey("ai_daily_token_limit")
+        val AI_MONTHLY_TOKEN_LIMIT = intPreferencesKey("ai_monthly_token_limit")
+        val AI_DAILY_TOKENS_USED = intPreferencesKey("ai_daily_tokens_used")
+        val AI_MONTHLY_TOKENS_USED = intPreferencesKey("ai_monthly_tokens_used")
+        val AI_LAST_DAILY_RESET = longPreferencesKey("ai_last_daily_reset_epoch")
+        val AI_LAST_MONTHLY_RESET = stringPreferencesKey("ai_last_monthly_reset_ym")
+        val AI_RPM_LIMIT = intPreferencesKey("ai_rpm_limit")
+        val AI_RECENT_REQUESTS = stringPreferencesKey("ai_recent_request_timestamps")
+        val AI_SELECTED_MODEL_ID = stringPreferencesKey("ai_selected_model_id")
+        val AI_SELECTED_MODEL_NAME = stringPreferencesKey("ai_selected_model_name")
+        val AI_MODELS_CACHE_JSON = stringPreferencesKey("ai_models_cache_json")
+
+        val VACATION_MODE_ENABLED = booleanPreferencesKey("vacation_mode_enabled")
+        val VACATION_SINCE_EPOCH = longPreferencesKey("vacation_since_epoch")
+        val LAST_DAILY_LOG_EPOCH = longPreferencesKey("last_daily_log_epoch_day")
+        val CUSTOM_UNITS_JSON = stringPreferencesKey("custom_units_json")
+
+        val HAS_COMPLETED_WELCOME_TOUR = booleanPreferencesKey("has_completed_welcome_tour")
+        val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
+        val APP_LOCK_TIMEOUT = stringPreferencesKey("app_lock_timeout")
+        val HIDE_RECENTS_PREVIEW = booleanPreferencesKey("hide_recents_preview")
+        val QUICK_TILE_HABIT_IDS = stringPreferencesKey("quick_tile_habit_ids")
+        val QUICK_TILE_ACTIVE_INDEX = intPreferencesKey("quick_tile_active_index")
+
+        const val MONTHLY_WRAPPED_SEEN_PREFIX = "monthly_wrapped_prompt_seen_"
+        const val YEARLY_WRAPPED_SEEN_PREFIX = "yearly_wrapped_prompt_seen_"
+        fun monthlyWrappedSeen(yearMonthKey: String) = booleanPreferencesKey("$MONTHLY_WRAPPED_SEEN_PREFIX$yearMonthKey")
+        fun yearlyWrappedSeen(year: Int) = booleanPreferencesKey("$YEARLY_WRAPPED_SEEN_PREFIX$year")
+
+        val SUBTLE_MOTIVATION_ENABLED = booleanPreferencesKey("subtle_motivation_enabled")
+        val CACHED_MOTIVATION_LINE = stringPreferencesKey("cached_daily_motivation_line")
+        val CACHED_MOTIVATION_EPOCH = longPreferencesKey("cached_daily_motivation_epoch")
+        val CACHED_MOTIVATION_CONTEXT = stringPreferencesKey("cached_daily_motivation_context")
+        val LAST_MOTIVATION_LINE = stringPreferencesKey("last_motivation_line")
+
+        val WIND_DOWN_ENABLED = booleanPreferencesKey("wind_down_enabled")
+        val WIND_DOWN_HOUR = intPreferencesKey("wind_down_hour")
+        val WIND_DOWN_MINUTE = intPreferencesKey("wind_down_minute")
+
+        val PHONE_CALENDAR_ENABLED = booleanPreferencesKey("phone_calendar_enabled")
+        val PHONE_CALENDAR_TWO_WAY_WRITE = booleanPreferencesKey("phone_calendar_two_way_write")
+        val PHONE_SELECTED_CALENDARS = stringPreferencesKey("phone_selected_calendar_ids")
+        val PHONE_AVAILABLE_CALENDARS_JSON = stringPreferencesKey("phone_available_calendars_json")
+        val PHONE_CALENDAR_LAST_SYNC_MILLIS = longPreferencesKey("phone_calendar_last_sync_millis")
+        val PHONE_CALENDAR_SYNC_STATUS = stringPreferencesKey("phone_calendar_sync_status")
+
+        fun widgetHabitId(appWidgetId: Int) = longPreferencesKey("widget_habit_$appWidgetId")
+        fun widgetConfigJson(appWidgetId: Int) = stringPreferencesKey("widget_config_$appWidgetId")
+    }
+
+    val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
+        val todayEpoch = LocalDate.now().toEpochDay()
+        val currentYm = YearMonth.now().toString()
+        val storedDailyReset = prefs[Keys.AI_LAST_DAILY_RESET] ?: todayEpoch
+        val storedMonthlyReset = prefs[Keys.AI_LAST_MONTHLY_RESET] ?: currentYm
+        val dailyUsed = if (storedDailyReset == todayEpoch) (prefs[Keys.AI_DAILY_TOKENS_USED] ?: 0) else 0
+        val monthlyUsed = if (storedMonthlyReset == currentYm) (prefs[Keys.AI_MONTHLY_TOKENS_USED] ?: 0) else 0
+        val recentTimestamps = prefs[Keys.AI_RECENT_REQUESTS]
+            .orEmpty()
+            .split(",")
+            .mapNotNull { it.trim().toLongOrNull() }
+
+        UserPreferences(
+            themeMode = prefs[Keys.THEME_MODE]?.let { name ->
+                ThemeMode.entries.firstOrNull { it.name == name }
+            } ?: ThemeMode.SYSTEM,
+            useDynamicColor = prefs[Keys.USE_DYNAMIC_COLOR] ?: false,
+            seedPalette = SeedPalette.fromKey(prefs[Keys.SEED_PALETTE]),
+            highContrastEnabled = prefs[Keys.HIGH_CONTRAST] ?: false,
+            gridDensity = GridDensity.fromName(prefs[Keys.GRID_DENSITY]),
+            weekStartDay = WeekStartDay.fromName(prefs[Keys.WEEK_START_DAY]),
+            expiryNotificationsEnabled = prefs[Keys.EXPIRY_NOTIFICATIONS] ?: false,
+            celebrationSoundEnabled = prefs[Keys.CELEBRATION_SOUND] ?: true,
+            confettiEnabled = prefs[Keys.CONFETTI_ENABLED] ?: true,
+            hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
+            hasSeededInitialData = prefs[Keys.HAS_SEEDED_INITIAL_DATA] ?: false,
+            aiLocalOnlyMode = prefs[Keys.AI_LOCAL_ONLY] ?: true,
+            aiHasApiKey = !prefs[Keys.AI_ENCRYPTED_KEY].isNullOrBlank(),
+            aiDailyTokenLimit = (prefs[Keys.AI_DAILY_TOKEN_LIMIT] ?: 10_000).coerceAtLeast(100),
+            aiMonthlyTokenLimit = (prefs[Keys.AI_MONTHLY_TOKEN_LIMIT] ?: 100_000).coerceAtLeast(500),
+            aiDailyTokensUsed = dailyUsed.coerceAtLeast(0),
+            aiMonthlyTokensUsed = monthlyUsed.coerceAtLeast(0),
+            aiLastDailyResetEpochDay = todayEpoch,
+            aiLastMonthlyResetYm = currentYm,
+            aiRpmLimit = (prefs[Keys.AI_RPM_LIMIT] ?: 5).coerceIn(1, 60),
+            aiRecentRequestTimestamps = recentTimestamps,
+            aiSelectedModelId = prefs[Keys.AI_SELECTED_MODEL_ID]?.takeIf { it.isNotBlank() } ?: "gemini-2.5-flash",
+            aiSelectedModelDisplayName = prefs[Keys.AI_SELECTED_MODEL_NAME]?.takeIf { it.isNotBlank() } ?: "Gemini 2.5 Flash",
+            aiAvailableModelsCache = prefs[Keys.AI_MODELS_CACHE_JSON]?.takeIf { it.isNotBlank() }?.let { raw ->
+                runCatching { widgetJson.decodeFromString<List<GeminiModelOption>>(raw) }.getOrNull()
+            }.orEmpty(),
+            vacationModeEnabled = prefs[Keys.VACATION_MODE_ENABLED] ?: false,
+            vacationSinceEpochDay = prefs[Keys.VACATION_SINCE_EPOCH],
+            customUnits = prefs[Keys.CUSTOM_UNITS_JSON]?.takeIf { it.isNotBlank() }?.let { raw ->
+                runCatching { widgetJson.decodeFromString<List<String>>(raw) }.getOrNull()
+            }.orEmpty(),
+            hasCompletedWelcomeTour = prefs[Keys.HAS_COMPLETED_WELCOME_TOUR] ?: false,
+            appLockEnabled = prefs[Keys.APP_LOCK_ENABLED] ?: false,
+            appLockTimeout = AppLockTimeout.fromName(prefs[Keys.APP_LOCK_TIMEOUT]),
+            hideRecentsPreview = prefs[Keys.HIDE_RECENTS_PREVIEW] ?: false,
+            quickTileHabitIds = prefs[Keys.QUICK_TILE_HABIT_IDS]
+                .orEmpty()
+                .split(",")
+                .mapNotNull { it.trim().toLongOrNull() }
+                .distinct()
+                .take(3),
+            quickTileActiveIndex = (prefs[Keys.QUICK_TILE_ACTIVE_INDEX] ?: 0).coerceAtLeast(0),
+            seenMonthlyWrappedPrompts = prefs.asMap().entries
+                .mapNotNull { (key, value) ->
+                    if (key.name.startsWith(Keys.MONTHLY_WRAPPED_SEEN_PREFIX) && value == true) {
+                        key.name.removePrefix(Keys.MONTHLY_WRAPPED_SEEN_PREFIX)
+                    } else null
+                }
+                .toSet(),
+            seenYearlyWrappedPrompts = prefs.asMap().entries
+                .mapNotNull { (key, value) ->
+                    if (key.name.startsWith(Keys.YEARLY_WRAPPED_SEEN_PREFIX) && value == true) {
+                        key.name.removePrefix(Keys.YEARLY_WRAPPED_SEEN_PREFIX)
+                    } else null
+                }
+                .toSet(),
+            subtleMotivationEnabled = prefs[Keys.SUBTLE_MOTIVATION_ENABLED] ?: false,
+            cachedDailyMotivationLine = prefs[Keys.CACHED_MOTIVATION_LINE]?.takeIf { it.isNotBlank() },
+            cachedDailyMotivationEpochDay = prefs[Keys.CACHED_MOTIVATION_EPOCH],
+            cachedDailyMotivationContext = prefs[Keys.CACHED_MOTIVATION_CONTEXT]?.takeIf { it.isNotBlank() },
+            lastMotivationLine = prefs[Keys.LAST_MOTIVATION_LINE]?.takeIf { it.isNotBlank() },
+            windDownEnabled = prefs[Keys.WIND_DOWN_ENABLED] ?: true,
+            windDownHour = (prefs[Keys.WIND_DOWN_HOUR] ?: 22).coerceIn(0, 23),
+            windDownMinute = (prefs[Keys.WIND_DOWN_MINUTE] ?: 0).coerceIn(0, 59),
+            phoneCalendarEnabled = prefs[Keys.PHONE_CALENDAR_ENABLED] ?: false,
+            phoneCalendarTwoWayWriteEnabled = prefs[Keys.PHONE_CALENDAR_TWO_WAY_WRITE] ?: false,
+            phoneSelectedCalendarIds = prefs[Keys.PHONE_SELECTED_CALENDARS]
+                ?.split(",")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toSet()
+                ?: emptySet(),
+            phoneAvailableCalendarsJson = prefs[Keys.PHONE_AVAILABLE_CALENDARS_JSON] ?: "[]",
+            phoneCalendarLastSyncMillis = prefs[Keys.PHONE_CALENDAR_LAST_SYNC_MILLIS],
+            phoneCalendarSyncStatus = prefs[Keys.PHONE_CALENDAR_SYNC_STATUS] ?: ""
+        )
+    }
+
+    suspend fun getPreferences(): UserPreferences = preferencesFlow.first()
+
+    suspend fun getEncryptedApiKey(): String? = context.dataStore.data.first()[Keys.AI_ENCRYPTED_KEY]
+
+    suspend fun setEncryptedApiKey(encryptedBase64: String?) {
+        context.dataStore.edit { prefs ->
+            if (encryptedBase64.isNullOrBlank()) {
+                prefs.remove(Keys.AI_ENCRYPTED_KEY)
+                prefs[Keys.AI_LOCAL_ONLY] = true
+            } else {
+                prefs[Keys.AI_ENCRYPTED_KEY] = encryptedBase64
+            }
+        }
+    }
+
+    suspend fun setAiLocalOnlyMode(localOnly: Boolean) {
+        context.dataStore.edit { it[Keys.AI_LOCAL_ONLY] = localOnly }
+    }
+
+    suspend fun setAiDailyTokenLimit(limit: Int) {
+        context.dataStore.edit { it[Keys.AI_DAILY_TOKEN_LIMIT] = limit.coerceIn(100, 1_000_000) }
+    }
+
+    suspend fun setAiMonthlyTokenLimit(limit: Int) {
+        context.dataStore.edit { it[Keys.AI_MONTHLY_TOKEN_LIMIT] = limit.coerceIn(500, 10_000_000) }
+    }
+
+    suspend fun setAiRpmLimit(limit: Int) {
+        context.dataStore.edit { it[Keys.AI_RPM_LIMIT] = limit.coerceIn(1, 60) }
+    }
+
+    suspend fun setAiSelectedModel(modelId: String, displayName: String) {
+        val cleanedId = modelId.trim().removePrefix("models/")
+        if (cleanedId.isBlank()) return
+        val label = displayName.trim().ifBlank { cleanedId }
+        context.dataStore.edit { prefs ->
+            prefs[Keys.AI_SELECTED_MODEL_ID] = cleanedId
+            prefs[Keys.AI_SELECTED_MODEL_NAME] = label
+        }
+    }
+
+    suspend fun setAiAvailableModelsCache(models: List<GeminiModelOption>) {
+        val encoded = runCatching { widgetJson.encodeToString(models) }.getOrNull() ?: return
+        context.dataStore.edit { prefs ->
+            prefs[Keys.AI_MODELS_CACHE_JSON] = encoded
+        }
+    }
+
+    suspend fun setVacationModeEnabled(enabled: Boolean, todayEpochDay: Long = LocalDate.now().toEpochDay()) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.VACATION_MODE_ENABLED] = enabled
+            if (enabled) {
+                prefs[Keys.VACATION_SINCE_EPOCH] = prefs[Keys.VACATION_SINCE_EPOCH] ?: todayEpochDay
+            } else {
+                prefs.remove(Keys.VACATION_SINCE_EPOCH)
+            }
+        }
+        onWidgetPrefsMutated?.invoke()
+    }
+
+    suspend fun recordAiUsage(tokensUsed: Int, requestTimestampMillis: Long = System.currentTimeMillis()) {
+        val todayEpoch = LocalDate.now().toEpochDay()
+        val currentYm = YearMonth.now().toString()
+        context.dataStore.edit { prefs ->
+            val prevDailyReset = prefs[Keys.AI_LAST_DAILY_RESET] ?: todayEpoch
+            val prevMonthlyReset = prefs[Keys.AI_LAST_MONTHLY_RESET] ?: currentYm
+            val curDaily = if (prevDailyReset == todayEpoch) (prefs[Keys.AI_DAILY_TOKENS_USED] ?: 0) else 0
+            val curMonthly = if (prevMonthlyReset == currentYm) (prefs[Keys.AI_MONTHLY_TOKENS_USED] ?: 0) else 0
+
+            prefs[Keys.AI_LAST_DAILY_RESET] = todayEpoch
+            prefs[Keys.AI_LAST_MONTHLY_RESET] = currentYm
+            prefs[Keys.AI_DAILY_TOKENS_USED] = (curDaily + tokensUsed.coerceAtLeast(0))
+            prefs[Keys.AI_MONTHLY_TOKENS_USED] = (curMonthly + tokensUsed.coerceAtLeast(0))
+
+            val windowCutoff = requestTimestampMillis - 60_000L
+            val kept = prefs[Keys.AI_RECENT_REQUESTS]
+                .orEmpty()
+                .split(",")
+                .mapNotNull { it.trim().toLongOrNull() }
+                .filter { it >= windowCutoff } + requestTimestampMillis
+            prefs[Keys.AI_RECENT_REQUESTS] = kept.joinToString(",")
+        }
+    }
+
+    suspend fun resetAiUsageCounters() {
+        val todayEpoch = LocalDate.now().toEpochDay()
+        val currentYm = YearMonth.now().toString()
+        context.dataStore.edit { prefs ->
+            prefs[Keys.AI_DAILY_TOKENS_USED] = 0
+            prefs[Keys.AI_MONTHLY_TOKENS_USED] = 0
+            prefs[Keys.AI_LAST_DAILY_RESET] = todayEpoch
+            prefs[Keys.AI_LAST_MONTHLY_RESET] = currentYm
+            prefs.remove(Keys.AI_RECENT_REQUESTS)
+        }
+    }
+
+    suspend fun setThemeMode(mode: ThemeMode) {
+        context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
+        onWidgetPrefsMutated?.invoke()
+    }
+
+    suspend fun setUseDynamicColor(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.USE_DYNAMIC_COLOR] = enabled }
+        onWidgetPrefsMutated?.invoke()
+    }
+
+    suspend fun setSeedPalette(palette: SeedPalette) {
+        context.dataStore.edit { it[Keys.SEED_PALETTE] = palette.key }
+        onWidgetPrefsMutated?.invoke()
+    }
+
+    suspend fun setHighContrastEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.HIGH_CONTRAST] = enabled }
+        onWidgetPrefsMutated?.invoke()
+    }
+
+    suspend fun setGridDensity(density: GridDensity) {
+        context.dataStore.edit { it[Keys.GRID_DENSITY] = density.name }
+    }
+
+    suspend fun setWeekStartDay(day: WeekStartDay) {
+        context.dataStore.edit { it[Keys.WEEK_START_DAY] = day.name }
+        onWidgetPrefsMutated?.invoke()
+    }
+
+    suspend fun setExpiryNotificationsEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.EXPIRY_NOTIFICATIONS] = enabled }
+    }
+
+    suspend fun setCelebrationSoundEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.CELEBRATION_SOUND] = enabled }
+    }
+
+    suspend fun setConfettiEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.CONFETTI_ENABLED] = enabled }
+    }
+
+    suspend fun setHapticsEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.HAPTICS_ENABLED] = enabled }
+    }
+
+    suspend fun applyBackupPreferences(backup: BackupPreferences) {
+        context.dataStore.edit { prefs ->
+            backup.themeMode?.let { name ->
+                ThemeMode.entries.firstOrNull { it.name == name }?.let {
+                    prefs[Keys.THEME_MODE] = it.name
+                }
+            }
+            backup.seedPaletteKey?.let { key ->
+                prefs[Keys.SEED_PALETTE] = SeedPalette.fromKey(key).key
+            }
+            backup.highContrastEnabled?.let { prefs[Keys.HIGH_CONTRAST] = it }
+            backup.weekStartDay?.let { name ->
+                prefs[Keys.WEEK_START_DAY] = WeekStartDay.fromName(name).name
+            }
+            backup.gridDensity?.let { name ->
+                prefs[Keys.GRID_DENSITY] = GridDensity.fromName(name).name
+            }
+            backup.celebrationSoundEnabled?.let { prefs[Keys.CELEBRATION_SOUND] = it }
+            backup.confettiEnabled?.let { prefs[Keys.CONFETTI_ENABLED] = it }
+            backup.hapticsEnabled?.let { prefs[Keys.HAPTICS_ENABLED] = it }
+            backup.vacationModeEnabled?.let { enabled ->
+                prefs[Keys.VACATION_MODE_ENABLED] = enabled
+                if (!enabled) prefs.remove(Keys.VACATION_SINCE_EPOCH)
+            }
+            backup.aiSelectedModelId?.trim()?.removePrefix("models/")?.takeIf { it.isNotBlank() }?.let { modelId ->
+                prefs[Keys.AI_SELECTED_MODEL_ID] = modelId
+                prefs[Keys.AI_SELECTED_MODEL_NAME] = modelId
+            }
+            if (backup.customUnits.isNotEmpty()) {
+                val existing = prefs[Keys.CUSTOM_UNITS_JSON]?.takeIf { it.isNotBlank() }?.let { raw ->
+                    runCatching { widgetJson.decodeFromString<List<String>>(raw) }.getOrNull()
+                }.orEmpty()
+                val merged = mergeCustomUnits(existing, backup.customUnits)
+                prefs[Keys.CUSTOM_UNITS_JSON] = widgetJson.encodeToString(merged)
+            }
+            if (backup.quickSettingsTileHabitIds.isNotEmpty()) {
+                prefs[Keys.QUICK_TILE_HABIT_IDS] = backup.quickSettingsTileHabitIds
+                    .distinct()
+                    .take(3)
+                    .joinToString(",")
+                prefs[Keys.QUICK_TILE_ACTIVE_INDEX] = 0
+            }
+        }
+        onWidgetPrefsMutated?.invoke()
+    }
+
+    suspend fun setHasCompletedWelcomeTour(completed: Boolean) {
+        context.dataStore.edit { it[Keys.HAS_COMPLETED_WELCOME_TOUR] = completed }
+    }
+
+    suspend fun setAppLockEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.APP_LOCK_ENABLED] = enabled }
+    }
+
+    suspend fun setAppLockTimeout(timeout: AppLockTimeout) {
+        context.dataStore.edit { it[Keys.APP_LOCK_TIMEOUT] = timeout.name }
+    }
+
+    suspend fun setHideRecentsPreview(hide: Boolean) {
+        context.dataStore.edit { it[Keys.HIDE_RECENTS_PREVIEW] = hide }
+    }
+
+    suspend fun setQuickTileHabitIds(habitIds: List<Long>) {
+        val cleaned = habitIds.filter { it > 0L }.distinct().take(3)
+        context.dataStore.edit { prefs ->
+            prefs[Keys.QUICK_TILE_HABIT_IDS] = cleaned.joinToString(",")
+            val curIdx = prefs[Keys.QUICK_TILE_ACTIVE_INDEX] ?: 0
+            prefs[Keys.QUICK_TILE_ACTIVE_INDEX] = if (cleaned.isEmpty()) 0 else curIdx.coerceIn(0, cleaned.lastIndex)
+        }
+        onWidgetPrefsMutated?.invoke()
+    }
+
+    suspend fun setQuickTileActiveIndex(index: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.QUICK_TILE_ACTIVE_INDEX] = index.coerceAtLeast(0)
+        }
+        onWidgetPrefsMutated?.invoke()
+    }
+
+    suspend fun addCustomUnit(raw: String) {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || UnitCatalog.isPresetUnit(trimmed)) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.CUSTOM_UNITS_JSON]?.takeIf { it.isNotBlank() }?.let { json ->
+                runCatching { widgetJson.decodeFromString<List<String>>(json) }.getOrNull()
+            }.orEmpty()
+            val updated = mergeCustomUnits(current, listOf(trimmed))
+            prefs[Keys.CUSTOM_UNITS_JSON] = widgetJson.encodeToString(updated)
+        }
+    }
+
+    suspend fun removeCustomUnit(raw: String) {
+        val target = raw.trim().lowercase()
+        if (target.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.CUSTOM_UNITS_JSON]?.takeIf { it.isNotBlank() }?.let { json ->
+                runCatching { widgetJson.decodeFromString<List<String>>(json) }.getOrNull()
+            }.orEmpty()
+            val updated = current.filterNot { it.trim().lowercase() == target }
+            prefs[Keys.CUSTOM_UNITS_JSON] = widgetJson.encodeToString(updated)
+        }
+    }
+
+    private fun mergeCustomUnits(existing: List<String>, incoming: List<String>): List<String> {
+        val seen = LinkedHashSet<String>()
+        val result = mutableListOf<String>()
+        for (u in existing + incoming) {
+            val trimmed = u.trim()
+            if (trimmed.isEmpty() || UnitCatalog.isPresetUnit(trimmed)) continue
+            if (seen.add(trimmed.lowercase())) {
+                result.add(trimmed)
+            }
+        }
+        return result
+    }
+
+    suspend fun markInitialDataSeeded() {
+        context.dataStore.edit { it[Keys.HAS_SEEDED_INITIAL_DATA] = true }
+    }
+
+    suspend fun hasSeededInitialData(): Boolean {
+        return context.dataStore.data.first()[Keys.HAS_SEEDED_INITIAL_DATA] ?: false
+    }
+
+    suspend fun setWidgetHabitId(appWidgetId: Int, habitId: Long) {
+        val current = getWidgetConfig(appWidgetId) ?: WidgetConfig(habitId = habitId)
+        setWidgetConfig(appWidgetId, current.copy(habitId = habitId))
+    }
+
+    suspend fun getWidgetHabitId(appWidgetId: Int): Long? {
+        return getWidgetConfig(appWidgetId)?.habitId
+    }
+
+    suspend fun setWidgetConfig(appWidgetId: Int, config: WidgetConfig) {
+        val encoded = widgetJson.encodeToString(config)
+        context.dataStore.edit { prefs ->
+            prefs[Keys.widgetHabitId(appWidgetId)] = config.habitId
+            prefs[Keys.widgetConfigJson(appWidgetId)] = encoded
+        }
+    }
+
+    suspend fun getWidgetConfig(appWidgetId: Int): WidgetConfig? {
+        val prefs = context.dataStore.data.first()
+        val raw = prefs[Keys.widgetConfigJson(appWidgetId)]
+        if (!raw.isNullOrBlank()) {
+            runCatching { widgetJson.decodeFromString<WidgetConfig>(raw) }
+                .getOrNull()
+                ?.let { return it }
+        }
+        val legacyHabitId = prefs[Keys.widgetHabitId(appWidgetId)] ?: return null
+        return WidgetConfig(habitId = legacyHabitId)
+    }
+
+    suspend fun removeWidgetHabitId(appWidgetId: Int) {
+        context.dataStore.edit { prefs ->
+            prefs.remove(Keys.widgetHabitId(appWidgetId))
+            prefs.remove(Keys.widgetConfigJson(appWidgetId))
+        }
+    }
+
+    suspend fun getLastDailyLogEpochDay(): Long? {
+        return context.dataStore.data.first()[Keys.LAST_DAILY_LOG_EPOCH]
+    }
+
+    suspend fun setLastDailyLogEpochDay(epochDay: Long) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.LAST_DAILY_LOG_EPOCH] = epochDay
+        }
+    }
+
+    suspend fun markMonthlyWrappedPromptSeen(yearMonth: YearMonth) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.monthlyWrappedSeen(yearMonth.toString())] = true
+        }
+    }
+
+    suspend fun markYearlyWrappedPromptSeen(year: Int, alsoMarkDecemberSeen: Boolean = false) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.yearlyWrappedSeen(year)] = true
+            if (alsoMarkDecemberSeen) {
+                prefs[Keys.monthlyWrappedSeen(YearMonth.of(year, 12).toString())] = true
+            }
+        }
+    }
+
+    suspend fun setSubtleMotivationEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.SUBTLE_MOTIVATION_ENABLED] = enabled
+        }
+    }
+
+    suspend fun saveDailyMotivationCache(
+        line: String,
+        epochDay: Long,
+        contextKey: String
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.CACHED_MOTIVATION_LINE] = line
+            prefs[Keys.CACHED_MOTIVATION_EPOCH] = epochDay
+            prefs[Keys.CACHED_MOTIVATION_CONTEXT] = contextKey
+            prefs[Keys.LAST_MOTIVATION_LINE] = line
+        }
+    }
+
+    suspend fun clearDailyMotivationCache() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(Keys.CACHED_MOTIVATION_LINE)
+            prefs.remove(Keys.CACHED_MOTIVATION_EPOCH)
+            prefs.remove(Keys.CACHED_MOTIVATION_CONTEXT)
+        }
+    }
+
+    suspend fun setWindDownConfig(enabled: Boolean, hour: Int, minute: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.WIND_DOWN_ENABLED] = enabled
+            prefs[Keys.WIND_DOWN_HOUR] = hour.coerceIn(0, 23)
+            prefs[Keys.WIND_DOWN_MINUTE] = minute.coerceIn(0, 59)
+        }
+    }
+
+    suspend fun setPhoneCalendarEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.PHONE_CALENDAR_ENABLED] = enabled
+            if (!enabled) prefs[Keys.PHONE_CALENDAR_SYNC_STATUS] = ""
+        }
+    }
+
+    suspend fun setPhoneCalendarTwoWayWriteEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.PHONE_CALENDAR_TWO_WAY_WRITE] = enabled
+        }
+    }
+
+    suspend fun setPhoneSelectedCalendarIds(ids: Set<String>) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.PHONE_SELECTED_CALENDARS] = ids.joinToString(",")
+        }
+    }
+
+    suspend fun updatePhoneCalendarDiscoveryCache(calendarsJson: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.PHONE_AVAILABLE_CALENDARS_JSON] = calendarsJson
+        }
+    }
+
+    suspend fun updatePhoneCalendarStatus(status: String, lastSyncMillis: Long?) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.PHONE_CALENDAR_SYNC_STATUS] = status
+            if (lastSyncMillis != null) prefs[Keys.PHONE_CALENDAR_LAST_SYNC_MILLIS] = lastSyncMillis
+        }
+    }
+}

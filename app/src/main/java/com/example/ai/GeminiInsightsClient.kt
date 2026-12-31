@@ -1,0 +1,567 @@
+package com.example.ai
+
+import com.example.data.local.PreferencesRepository
+import com.example.data.local.UserPreferences
+import com.example.domain.StatsSnapshot
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.time.format.TextStyle
+import java.util.Locale
+
+@Serializable
+data class GeminiModelOption(
+    val id: String,
+    val displayName: String,
+    val description: String = "",
+    val inputTokenLimit: Int = 0,
+    val outputTokenLimit: Int = 0
+)
+
+sealed interface TestModelResult {
+    data class Success(
+        val modelId: String,
+        val latencyMs: Long,
+        val reply: String
+    ) : TestModelResult
+
+    data class Failure(
+        val modelId: String,
+        val statusCode: Int?,
+        val message: String
+    ) : TestModelResult
+}
+
+enum class AiGuardrailStatus {
+    READY,
+    LOCAL_ONLY,
+    NO_KEY,
+    DAILY_LIMIT_REACHED,
+    MONTHLY_LIMIT_REACHED,
+    RPM_LIMITED
+}
+
+sealed interface AiInsightResult {
+    data class Success(
+        val text: String,
+        val tokensUsed: Int,
+        val statusBadge: String = "Gemini AI",
+        val modelName: String = ""
+    ) : AiInsightResult
+
+    data class Fallback(
+        val reason: AiGuardrailStatus?,
+        val statusBadge: String,
+        val message: String,
+        val retryAfterSeconds: Int = 0
+    ) : AiInsightResult
+}
+
+object GeminiInsightsClient {
+    const val DEFAULT_MODEL_ID = "gemini-2.5-flash"
+    const val DEFAULT_MODEL_DISPLAY_NAME = "Gemini 2.5 Flash"
+    private const val CONNECT_TIMEOUT_MS = 10_000
+    private const val READ_TIMEOUT_MS = 20_000
+
+    private val jsonParser = Json {
+        ignoreUnknownKeys = true
+    }
+
+    /** Strips optional `models/` prefix and whitespace from any user-typed or API-returned model ID. */
+    fun sanitizeModelId(raw: String): String =
+        raw.trim().removePrefix("models/").trim()
+
+    /**
+     * Pure parser for `GET /v1beta/models` response JSON.
+     * Filters strictly to `generateContent`-capable models and sorts newer Gemini models first.
+     */
+    fun parseModelsListJson(rawJson: String): List<GeminiModelOption> {
+        val root = runCatching { jsonParser.parseToJsonElement(rawJson).jsonObject }.getOrNull()
+            ?: return emptyList()
+        val array = root["models"] as? JsonArray ?: return emptyList()
+
+        val parsed = array.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val methods = (obj["supportedGenerationMethods"] as? JsonArray)
+                ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+                .orEmpty()
+            if ("generateContent" !in methods) return@mapNotNull null
+
+            val rawName = obj["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            val id = sanitizeModelId(rawName)
+            if (id.isBlank()) return@mapNotNull null
+
+            val displayName = obj["displayName"]?.jsonPrimitive?.contentOrNull
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: id
+            val description = obj["description"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+            val inputLimit = obj["inputTokenLimit"]?.jsonPrimitive?.intOrNull ?: 0
+            val outputLimit = obj["outputTokenLimit"]?.jsonPrimitive?.intOrNull ?: 0
+
+            GeminiModelOption(
+                id = id,
+                displayName = displayName,
+                description = description,
+                inputTokenLimit = inputLimit,
+                outputTokenLimit = outputLimit
+            )
+        }
+
+        return parsed.distinctBy { it.id }.sortedWith(
+            compareByDescending<GeminiModelOption> { it.id.startsWith("gemini-") }
+                .thenByDescending { modelVersionRank(it.id) }
+                .thenBy { it.id }
+        )
+    }
+
+    private fun modelVersionRank(id: String): Int {
+        val lower = id.lowercase(Locale.ROOT)
+        val majorMinor = Regex("""gemini-(\d+)(?:\.(\d+))?""").find(lower)
+        val score = if (majorMinor != null) {
+            val major = majorMinor.groupValues[1].toIntOrNull() ?: 0
+            val minor = majorMinor.groupValues[2].toIntOrNull() ?: 0
+            major * 100 + minor * 10
+        } else 0
+        val tierBonus = when {
+            "flash-lite" in lower -> 2
+            "flash" in lower -> 4
+            "pro" in lower -> 3
+            else -> 1
+        }
+        return score + tierBonus
+    }
+
+    /** Pure check so guardrails are easily unit-testable without Android Context or network. */
+    fun evaluateGuardrail(
+        prefs: UserPreferences,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Pair<AiGuardrailStatus, Int> {
+        if (prefs.aiLocalOnlyMode) return AiGuardrailStatus.LOCAL_ONLY to 0
+        if (!prefs.aiHasApiKey) return AiGuardrailStatus.NO_KEY to 0
+        if (prefs.aiDailyTokensUsed >= prefs.aiDailyTokenLimit) {
+            return AiGuardrailStatus.DAILY_LIMIT_REACHED to 0
+        }
+        if (prefs.aiMonthlyTokensUsed >= prefs.aiMonthlyTokenLimit) {
+            return AiGuardrailStatus.MONTHLY_LIMIT_REACHED to 0
+        }
+        val windowStart = nowMillis - 60_000L
+        val recentInWindow = prefs.aiRecentRequestTimestamps.filter { it >= windowStart }.sorted()
+        if (recentInWindow.size >= prefs.aiRpmLimit) {
+            val oldest = recentInWindow.first()
+            val retrySeconds = (((oldest + 60_000L) - nowMillis) / 1000L).toInt().coerceAtLeast(1)
+            return AiGuardrailStatus.RPM_LIMITED to retrySeconds
+        }
+        return AiGuardrailStatus.READY to 0
+    }
+
+    fun buildSummaryPrompt(stats: StatsSnapshot, userQuestion: String?): String {
+        val sb = StringBuilder()
+        sb.appendLine("You are a concise habit coach analyzing a user's offline habit summary.")
+        sb.appendLine("Keep the reply under 130 words, practical, warm, and bullet-free unless helpful.")
+        sb.appendLine()
+        sb.appendLine("Stats snapshot:")
+        sb.appendLine("- Weekly consistency: ${stats.weeklyConsistencyPercent}% (${stats.weeklyTotalCompletions}/${stats.weeklyPossibleCompletions})")
+        sb.appendLine("- Current month rate: ${stats.currentMonthRatePercent}% (${stats.monthOverMonthDeltaPercent}% vs last month)")
+        sb.appendLine("- Active streaks: ${stats.activeStreaksCount}")
+        stats.strongestDayOfWeek?.let {
+            sb.appendLine("- Strongest day: ${it.getDisplayName(TextStyle.FULL, Locale.getDefault())}")
+        }
+        stats.weakestDayOfWeek?.let {
+            sb.appendLine("- Day most often skipped: ${it.getDisplayName(TextStyle.FULL, Locale.getDefault())}")
+        }
+        sb.appendLine("- Yearly projection: ${stats.yearlyProjection.projectedAnnualCheckIns} check-ins/yr, ~${stats.yearlyProjection.estimatedReviveCoinsNext12Months} Revive Coins")
+        sb.appendLine("- Habits:")
+        stats.rankedHabits.take(10).forEach { h ->
+            val avgTime = stats.habitAverageTimes.firstOrNull { it.habitId == h.habitWithLogs.habit.id }?.formattedTime
+            val timePart = if (avgTime != null) ", avg time $avgTime" else ""
+            val kind = if (h.habitWithLogs.habit.isQuitHabit) " [Quit]" else ""
+            sb.appendLine("  * ${h.habitWithLogs.habit.name}$kind: ${h.completionRate30d}% (30d), streak ${h.currentStreak}d, best ${h.longestStreak}d$timePart")
+        }
+        sb.appendLine()
+        val promptQuestion = userQuestion?.trim()?.takeIf { it.isNotEmpty() }
+            ?: "Identify my strongest timing/day patterns and suggest 2 concrete scheduling or goal tweaks."
+        sb.appendLine("User question: $promptQuestion")
+        return sb.toString()
+    }
+
+    private fun friendlyHttpMessage(code: Int, modelId: String, contextVerb: String): String = when (code) {
+        404 -> "Model \"$modelId\" not found (404). Pick another model or refresh available models."
+        403 -> "Access denied (403) for \"$modelId\". Your API key tier may not include this model."
+        400, 401 -> "Invalid API key or request ($code). Verify your key in Settings."
+        429 -> "Quota or rate limit reached (429) for \"$modelId\". Try a lighter model or wait a moment."
+        else -> "Unable to $contextVerb (HTTP $code). Check connection or model availability."
+    }
+
+    suspend fun fetchAvailableModels(
+        preferencesRepository: PreferencesRepository
+    ): Result<List<GeminiModelOption>> {
+        val encrypted = preferencesRepository.getEncryptedApiKey()
+        val apiKey = encrypted?.let { SecureKeyStore.decrypt(it) }?.trim()
+        if (apiKey.isNullOrBlank()) {
+            return Result.failure(IllegalStateException("Save your Gemini API key first to load available models."))
+        }
+
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+                val endpoint = URL(
+                    "https://generativelanguage.googleapis.com/v1beta/models?key=$encodedKey&pageSize=100"
+                )
+                val conn = (endpoint.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = CONNECT_TIMEOUT_MS
+                    readTimeout = READ_TIMEOUT_MS
+                }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val rawResponse = stream?.let {
+                    BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { reader -> reader.readText() }
+                }.orEmpty()
+                conn.disconnect()
+
+                if (code !in 200..299) {
+                    throw IllegalStateException(
+                        when (code) {
+                            400, 401, 403 -> "API key rejected ($code). Check your Gemini API key."
+                            429 -> "Rate limit hit (429). Try again shortly."
+                            else -> "Could not fetch models (HTTP $code)."
+                        }
+                    )
+                }
+
+                val models = parseModelsListJson(rawResponse)
+                if (models.isEmpty()) {
+                    throw IllegalStateException("No generateContent-capable models returned for this key.")
+                }
+                preferencesRepository.setAiAvailableModelsCache(models)
+                models
+            }
+        }
+    }
+
+    suspend fun testModel(
+        preferencesRepository: PreferencesRepository,
+        modelId: String
+    ): TestModelResult {
+        val cleanId = sanitizeModelId(modelId).ifBlank { DEFAULT_MODEL_ID }
+        val encrypted = preferencesRepository.getEncryptedApiKey()
+        val apiKey = encrypted?.let { SecureKeyStore.decrypt(it) }?.trim()
+        if (apiKey.isNullOrBlank()) {
+            return TestModelResult.Failure(cleanId, null, "Save a Gemini API key first.")
+        }
+
+        return withContext(Dispatchers.IO) {
+            val started = System.currentTimeMillis()
+            runCatching {
+                val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+                val endpoint = URL(
+                    "https://generativelanguage.googleapis.com/v1beta/models/$cleanId:generateContent?key=$encodedKey"
+                )
+                val conn = (endpoint.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = CONNECT_TIMEOUT_MS
+                    readTimeout = READ_TIMEOUT_MS
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                }
+
+                val body = buildJsonObject {
+                    put("contents", buildJsonArray {
+                        add(buildJsonObject {
+                            put("parts", buildJsonArray {
+                                add(buildJsonObject { put("text", "Reply with OK") })
+                            })
+                        })
+                    })
+                    put("generationConfig", buildJsonObject {
+                        put("temperature", 0.0)
+                        put("maxOutputTokens", 8)
+                    })
+                }.toString()
+
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
+
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val rawResponse = stream?.let {
+                    BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { reader -> reader.readText() }
+                }.orEmpty()
+                conn.disconnect()
+                val latency = (System.currentTimeMillis() - started).coerceAtLeast(1L)
+
+                if (code !in 200..299) {
+                    return@withContext TestModelResult.Failure(
+                        modelId = cleanId,
+                        statusCode = code,
+                        message = friendlyHttpMessage(code, cleanId, "test model")
+                    )
+                }
+
+                val root = runCatching { jsonParser.parseToJsonElement(rawResponse).jsonObject }.getOrNull()
+                val reply = root?.get("candidates")?.jsonArray?.firstOrNull()?.jsonObject
+                    ?.get("content")?.jsonObject
+                    ?.get("parts")?.jsonArray?.firstOrNull()?.jsonObject
+                    ?.get("text")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val tokens = root?.get("usageMetadata")?.jsonObject
+                    ?.get("totalTokenCount")?.jsonPrimitive?.intOrNull ?: 8
+                preferencesRepository.recordAiUsage(tokens.coerceAtLeast(1))
+
+                TestModelResult.Success(
+                    modelId = cleanId,
+                    latencyMs = latency,
+                    reply = reply.ifBlank { "OK" }
+                )
+            }.getOrElse { err ->
+                TestModelResult.Failure(
+                    modelId = cleanId,
+                    statusCode = null,
+                    message = err.localizedMessage?.takeIf { it.isNotBlank() }
+                        ?: "Device appears offline or unreachable."
+                )
+            }
+        }
+    }
+
+    suspend fun generateInsights(
+        preferencesRepository: PreferencesRepository,
+        stats: StatsSnapshot,
+        userQuestion: String? = null
+    ): AiInsightResult {
+        val prefs = preferencesRepository.getPreferences()
+        val (status, retryAfter) = evaluateGuardrail(prefs)
+        if (status != AiGuardrailStatus.READY) {
+            return when (status) {
+                AiGuardrailStatus.LOCAL_ONLY -> AiInsightResult.Fallback(
+                    status, "Local Only", "AI Insights is in Local Only mode. Showing on-device patterns."
+                )
+                AiGuardrailStatus.NO_KEY -> AiInsightResult.Fallback(
+                    status, "No Key Set", "Add your own Gemini API key in Settings to unlock AI coaching."
+                )
+                AiGuardrailStatus.DAILY_LIMIT_REACHED -> AiInsightResult.Fallback(
+                    status, "Daily Cap Hit", "Daily token cap reached (${prefs.aiDailyTokensUsed}/${prefs.aiDailyTokenLimit}). Showing local insights."
+                )
+                AiGuardrailStatus.MONTHLY_LIMIT_REACHED -> AiInsightResult.Fallback(
+                    status, "Monthly Cap Hit", "Monthly token cap reached (${prefs.aiMonthlyTokensUsed}/${prefs.aiMonthlyTokenLimit}). Showing local insights."
+                )
+                AiGuardrailStatus.RPM_LIMITED -> AiInsightResult.Fallback(
+                    status, "Rate Limited", "RPM cap reached (${prefs.aiRpmLimit}/min). Try again in ${retryAfter}s.", retryAfter
+                )
+                AiGuardrailStatus.READY -> error("Unreachable")
+            }
+        }
+
+        val encrypted = preferencesRepository.getEncryptedApiKey()
+        val apiKey = encrypted?.let { SecureKeyStore.decrypt(it) }?.trim()
+        if (apiKey.isNullOrBlank()) {
+            return AiInsightResult.Fallback(
+                AiGuardrailStatus.NO_KEY,
+                "Key Unreadable",
+                "Please re-save your Gemini API key in Settings."
+            )
+        }
+
+        val modelId = sanitizeModelId(prefs.aiSelectedModelId).ifBlank { DEFAULT_MODEL_ID }
+        val modelLabel = prefs.aiSelectedModelDisplayName.ifBlank { modelId }
+        val prompt = buildSummaryPrompt(stats, userQuestion)
+        val estimatedPromptTokens = (prompt.length / 4).coerceAtLeast(30)
+
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+                val endpoint = URL(
+                    "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$encodedKey"
+                )
+                val conn = (endpoint.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = CONNECT_TIMEOUT_MS
+                    readTimeout = READ_TIMEOUT_MS
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                }
+
+                val body = buildJsonObject {
+                    put("contents", buildJsonArray {
+                        add(buildJsonObject {
+                            put("parts", buildJsonArray {
+                                add(buildJsonObject { put("text", prompt) })
+                            })
+                        })
+                    })
+                    put("generationConfig", buildJsonObject {
+                        put("temperature", 0.5)
+                        put("maxOutputTokens", 280)
+                    })
+                }.toString()
+
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
+
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val rawResponse = stream?.let {
+                    BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { reader -> reader.readText() }
+                }.orEmpty()
+                conn.disconnect()
+
+                if (code !in 200..299) {
+                    val badge = when (code) {
+                        404 -> "Model Not Found"
+                        403 -> "Tier / Key Error"
+                        400, 401 -> "Invalid Key"
+                        429 -> "Quota Hit"
+                        else -> "Offline Fallback"
+                    }
+                    val msg = friendlyHttpMessage(code, modelId, "reach Gemini right now") + " Showing local insights."
+                    return@withContext AiInsightResult.Fallback(null, badge, msg)
+                }
+
+                val root = jsonParser.parseToJsonElement(rawResponse).jsonObject
+                val text = root["candidates"]?.jsonArray?.firstOrNull()?.jsonObject
+                    ?.get("content")?.jsonObject
+                    ?.get("parts")?.jsonArray?.firstOrNull()?.jsonObject
+                    ?.get("text")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+
+                if (text.isBlank()) {
+                    return@withContext AiInsightResult.Fallback(
+                        null, "Offline Fallback", "Received an empty response. Showing local insights."
+                    )
+                }
+
+                val totalTokens = root["usageMetadata"]?.jsonObject
+                    ?.get("totalTokenCount")?.jsonPrimitive?.intOrNull
+                    ?.takeIf { it > 0 }
+                    ?: (estimatedPromptTokens + (text.length / 4).coerceAtLeast(20))
+
+                preferencesRepository.recordAiUsage(totalTokens)
+                AiInsightResult.Success(
+                    text = text,
+                    tokensUsed = totalTokens,
+                    statusBadge = "Gemini AI",
+                    modelName = modelLabel
+                )
+            }.getOrElse {
+                AiInsightResult.Fallback(
+                    reason = null,
+                    statusBadge = "Offline Fallback",
+                    message = "Device appears offline or unreachable. Showing local on-device patterns."
+                )
+            }
+        }
+    }
+
+    /**
+     * Generates a single short, warm, tailored motivation line powered strictly by the user's
+     * configured Gemini API key (respecting chosen model, token limits, and RPM limits).
+     * Returns null silently on any error, missing key, disabled toggle, local-only mode, or quota
+     * limit so the UI collapses cleanly with zero canned fallback text.
+     */
+    suspend fun generateDailyMotivationLine(
+        preferencesRepository: PreferencesRepository,
+        contextSummary: String,
+        previousLine: String?,
+        isReturningWhisper: Boolean = false
+    ): String? {
+        val prefs = preferencesRepository.getPreferences()
+        if (!prefs.subtleMotivationEnabled) return null
+        val (status, _) = evaluateGuardrail(prefs)
+        if (status != AiGuardrailStatus.READY) return null
+
+        val apiKey = preferencesRepository.getEncryptedApiKey()
+            ?.let { SecureKeyStore.decrypt(it) }
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: return null
+
+        val modelId = sanitizeModelId(prefs.aiSelectedModelId).ifBlank { DEFAULT_MODEL_ID }
+        val avoidClause = if (!previousLine.isNullOrBlank()) {
+            "Do not repeat: \"$previousLine\"."
+        } else ""
+        val toneClause = if (isReturningWhisper) {
+            "The user just checked off this habit after days away. Acknowledge the calm return."
+        } else {
+            "Reference their real habit focus, momentum, or rest state naturally without lecturing."
+        }
+        val prompt = """
+            Write ONE quiet, warm, human-sounding encouragement line for a habit tracker user.
+            $toneClause
+            Context: $contextSummary
+            Rules: Max 12 words. One short sentence. Grounded in context. No exclamation marks. No emojis. No quotes. No cheesy clichés or AI phrases. $avoidClause
+        """.trimIndent()
+        val estimatedPromptTokens = (prompt.length / 4).coerceAtLeast(24)
+
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+                val endpoint = URL(
+                    "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$encodedKey"
+                )
+                val conn = (endpoint.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = CONNECT_TIMEOUT_MS
+                    readTimeout = READ_TIMEOUT_MS
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                }
+
+                val body = buildJsonObject {
+                    put("contents", buildJsonArray {
+                        add(buildJsonObject {
+                            put("parts", buildJsonArray {
+                                add(buildJsonObject { put("text", prompt) })
+                            })
+                        })
+                    })
+                    put("generationConfig", buildJsonObject {
+                        put("temperature", 0.65)
+                        put("maxOutputTokens", 48)
+                    })
+                }.toString()
+
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    conn.disconnect()
+                    return@withContext null
+                }
+
+                val rawResponse = conn.inputStream?.let {
+                    BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { reader -> reader.readText() }
+                }.orEmpty()
+                conn.disconnect()
+
+                val root = jsonParser.parseToJsonElement(rawResponse).jsonObject
+                val text = root["candidates"]?.jsonArray?.firstOrNull()?.jsonObject
+                    ?.get("content")?.jsonObject
+                    ?.get("parts")?.jsonArray?.firstOrNull()?.jsonObject
+                    ?.get("text")?.jsonPrimitive?.contentOrNull
+                val sanitized = com.example.domain.MotivationEngine.sanitizeAiLine(text) ?: return@withContext null
+
+                val totalTokens = root["usageMetadata"]?.jsonObject
+                    ?.get("totalTokenCount")?.jsonPrimitive?.intOrNull
+                    ?.takeIf { it > 0 }
+                    ?: (estimatedPromptTokens + (sanitized.length / 4).coerceAtLeast(8))
+
+                preferencesRepository.recordAiUsage(totalTokens)
+                sanitized
+            }.getOrNull()
+        }
+    }
+}
+
