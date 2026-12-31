@@ -10,6 +10,7 @@ Track daily habits with GitHub-style contribution heatmaps, full-screen call-sty
 
 <p>
   <a href="https://github.com/nobrocoding/HabitGrid/releases/latest"><img src="https://img.shields.io/badge/Download-HabitGrid-111111?style=for-the-badge&logo=android&logoColor=white" alt="Download the latest HabitGrid"></a>
+  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/nobrocoding/HabitGrid"><img src="https://img.shields.io/badge/Add%20to-Obtainium-5E35B1?style=for-the-badge&logo=android&logoColor=white" alt="Add HabitGrid to Obtainium"></a>
   <a href="https://github.com/nobrocoding/HabitGrid/issues/new/choose"><img src="https://img.shields.io/badge/Report-an%20issue-3DDC84?style=for-the-badge&logo=github&logoColor=111111" alt="Report a problem or request a feature"></a>
 </p>
 
