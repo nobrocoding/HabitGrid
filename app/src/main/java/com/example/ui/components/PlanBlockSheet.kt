@@ -123,7 +123,7 @@ fun PlanBlockEditorSheet(
                     style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                if (existingBlock != null && !existingBlock.isExternalCalendarEvent) {
+                if (existingBlock != null) {
                     IconButton(
                         onClick = {
                             onDelete(existingBlock.id)
@@ -140,27 +140,12 @@ fun PlanBlockEditorSheet(
                 }
             }
 
-            if (existingBlock?.isReadOnly == true) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer
-                ) {
-                    Text(
-                        text = "Synced from Google Calendar (read-only). Enable Two-Way Sync in Settings → Connected Accounts to push edits.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-            }
-
             OutlinedTextField(
                 value = title,
                 onValueChange = { title = it },
                 label = { Text("Title") },
                 placeholder = { Text("Deep work, workout, coffee...") },
                 singleLine = true,
-                enabled = existingBlock?.isReadOnly != true,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -177,7 +162,7 @@ fun PlanBlockEditorSheet(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
                         .weight(1f)
-                        .clickable(enabled = existingBlock?.isReadOnly != true) {
+                        .clickable {
                             DatePickerDialog(
                                 context,
                                 { _, y, m, d -> epochDay = LocalDate.of(y, m + 1, d).toEpochDay() },
@@ -207,7 +192,7 @@ fun PlanBlockEditorSheet(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
                         .weight(1f)
-                        .clickable(enabled = existingBlock?.isReadOnly != true) {
+                        .clickable {
                             TimePickerDialog(
                                 context,
                                 { _, h, min -> startMinutes = h * 60 + min },
@@ -251,7 +236,7 @@ fun PlanBlockEditorSheet(
                     } else "${preset}m"
                     FilterChip(
                         selected = durationMinutes == preset,
-                        onClick = { if (existingBlock?.isReadOnly != true) durationMinutes = preset },
+                        onClick = { durationMinutes = preset },
                         label = { Text(label, fontWeight = FontWeight.SemiBold) }
                     )
                 }
@@ -274,7 +259,7 @@ fun PlanBlockEditorSheet(
                         modifier = Modifier
                             .size(48.dp)
                             .clip(CircleShape)
-                            .clickable(enabled = existingBlock?.isReadOnly != true) { selectedColor = argb },
+                            .clickable { selectedColor = argb },
                         contentAlignment = Alignment.Center
                     ) {
                         Box(
@@ -296,31 +281,28 @@ fun PlanBlockEditorSheet(
                 }
             }
 
-            if (existingBlock?.isExternalCalendarEvent != true) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Rounded.NightsStay, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Text(
-                            text = "Mark as Wind Down anchor",
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
-                        )
-                    }
-                    Switch(checked = isWindDown, onCheckedChange = { isWindDown = it })
+                    Icon(Icons.Rounded.NightsStay, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text(
+                        text = "Mark as Wind Down anchor",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                    )
                 }
+                Switch(checked = isWindDown, onCheckedChange = { isWindDown = it })
             }
 
             OutlinedTextField(
                 value = notes,
                 onValueChange = { notes = it },
                 label = { Text("Notes (optional)") },
-                enabled = existingBlock?.isReadOnly != true,
                 minLines = 2,
                 maxLines = 4,
                 shape = RoundedCornerShape(16.dp),
@@ -358,7 +340,6 @@ fun PlanBlockEditorSheet(
                         onSave(block)
                         onDismiss()
                     },
-                    enabled = existingBlock?.isReadOnly != true,
                     shape = CircleShape,
                     modifier = Modifier
                         .height(48.dp)

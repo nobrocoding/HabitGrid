@@ -28,9 +28,6 @@ import com.example.data.local.TrackingType
 import com.example.domain.ExceptionResolver
 import com.example.domain.HabitStackResolver
 import com.example.domain.StreakCalculator
-import android.content.Context
-import com.example.sync.PhoneCalendarSyncClient
-import com.example.sync.PhoneCalendarSyncOutcome
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -199,23 +196,6 @@ class HabitRepository(
                 sourceTaskId = task.id
             )
         )
-    }
-
-    suspend fun syncPhoneCalendar(
-        context: Context,
-        today: LocalDate = LocalDate.now()
-    ): PhoneCalendarSyncOutcome =
-        PhoneCalendarSyncClient.syncPhoneCalendar(context, dao, preferencesRepository, today)
-
-    suspend fun writeLocalBlockToPhoneCalendar(
-        context: Context,
-        block: PlanBlockEntity
-    ): Result<String> =
-        PhoneCalendarSyncClient.writeLocalBlockToPhoneCalendar(context, preferencesRepository, block)
-
-    suspend fun removeAllPhoneCalendarBlocks() {
-        val phoneBlocks = dao.getAllPlanBlocks().filter { PhoneCalendarSyncClient.isPhoneCalendarBlock(it) }
-        phoneBlocks.forEach { dao.deletePlanBlockById(it.id) }
     }
 
     suspend fun addException(
@@ -682,7 +662,7 @@ class HabitRepository(
         val logs = dao.getAllLogs()
         val txs = dao.getAllCoinTransactions()
         val exceptionsList = dao.getAllExceptions()
-        val localPlanBlocks = dao.getAllPlanBlocks().filter { !it.isExternalCalendarEvent }
+        val localPlanBlocks = dao.getAllPlanBlocks().filter { it.externalEventId.isNullOrBlank() }
         val localTaskLists = dao.getAllTaskLists()
         val localTasks = dao.getAllTasksIncludingDeleted().filter { !it.isDeleted }
         val prefs = preferencesRepository.getPreferences()

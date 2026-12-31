@@ -32,17 +32,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BarChart
-import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.NightsStay
-import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -54,7 +51,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -95,7 +91,6 @@ import com.example.ui.components.LiquidGlassIconButton
 import com.example.ui.components.StatusBarProgressiveBlurScrim
 import com.example.ui.components.bindToScroll
 import com.example.ui.components.liquidGlassSource
-import com.example.sync.PhoneCalendarSyncClient
 import com.example.ui.theme.LocalHighContrast
 import com.example.ui.theme.LocalIsDarkTheme
 import kotlinx.coroutines.delay
@@ -116,10 +111,7 @@ fun PlanScreen(
     exceptions: List<HabitExceptionEntity>,
     preferences: UserPreferences,
     coinBalance: Int,
-    isRefreshingCalendar: Boolean,
     snackbarHostState: SnackbarHostState,
-    onRefreshCalendar: () -> Unit,
-    onOpenCalendarConnect: () -> Unit,
     onOpenWallet: () -> Unit,
     onOpenStats: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -216,15 +208,13 @@ fun PlanScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            PullToRefreshBox(
-                isRefreshing = isRefreshingCalendar,
-                onRefresh = onRefreshCalendar,
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .then(if (ambientGlowBrush != null) Modifier.background(ambientGlowBrush) else Modifier)
-                    .liquidGlassSource(backdrop)
+                    .liquidGlassSource(backdrop),
+                contentAlignment = Alignment.TopCenter
             ) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier
@@ -250,82 +240,36 @@ fun PlanScreen(
                             Spacer(modifier = Modifier.height(14.dp))
                         }
 
-                        // Date header row + Import Calendar / Google Calendar sync status pill
+                        // Date header row
                         item(key = "date_header") {
+                            val sub = when (selectedDate) {
+                                today -> "Today"
+                                today.plusDays(1) -> "Tomorrow"
+                                today.minusDays(1) -> "Yesterday"
+                                else -> selectedDate.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault())
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .padding(horizontal = 2.dp)
                                     .padding(bottom = 14.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment = Alignment.Bottom
                             ) {
-                                Column {
-                                    Text(
-                                        text = PlanAndTasksDomain.formatHeaderDate(selectedDate),
-                                        style = MaterialTheme.typography.titleLarge.copy(
-                                            fontWeight = FontWeight.ExtraBold,
-                                            letterSpacing = (-0.5).sp
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    val sub = if (selectedDate == today) "Today" else if (selectedDate == today.plusDays(1)) "Tomorrow" else if (selectedDate == today.minusDays(1)) "Yesterday" else selectedDate.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault())
-                                    Text(
-                                        text = sub,
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = if (selectedDate == today) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-
-                                val pillIcon = when {
-                                    isRefreshingCalendar -> Icons.Rounded.Sync
-                                    preferences.phoneCalendarEnabled -> Icons.Rounded.PhoneAndroid
-                                    else -> Icons.Rounded.CalendarMonth
-                                }
-                                val pillBg = if (preferences.phoneCalendarEnabled || isRefreshingCalendar) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
-                                }
-                                val pillFg = if (preferences.phoneCalendarEnabled || isRefreshingCalendar) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                }
-                                val pillText = when {
-                                    isRefreshingCalendar -> "Refreshing..."
-                                    preferences.phoneCalendarEnabled -> "Phone Calendar"
-                                    else -> "Import Calendar"
-                                }
-                                Surface(
-                                    shape = CircleShape,
-                                    color = pillBg,
-                                    border = if (highContrast) BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline)
-                                    else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .height(40.dp)
-                                        .clip(CircleShape)
-                                        .clickable(onClick = onOpenCalendarConnect)
-                                        .testTag("plan_import_calendar_pill")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = pillIcon,
-                                            contentDescription = null,
-                                            tint = pillFg,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Text(
-                                            text = pillText,
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = pillFg
-                                        )
-                                    }
-                                }
+                                Text(
+                                    text = PlanAndTasksDomain.formatHeaderDate(selectedDate),
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = (-0.5).sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = sub,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = if (selectedDate == today) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(bottom = 2.dp)
+                                )
                             }
                         }
 
@@ -354,7 +298,6 @@ fun PlanScreen(
                             )
                         }
                     }
-                }
             }
 
             // Soft progressive blur + vertical fade scrim behind status bar / camera cutout
@@ -699,19 +642,13 @@ private fun TimelineNodeRow(
         is TimelineNode.BlockNode -> {
             val b = node.block
             val pillHeight = (44 + ((b.durationMinutes - 30) / 15) * 6).coerceIn(44, 108).dp
-            val isPhone = PhoneCalendarSyncClient.isPhoneCalendarBlock(b)
             val icon = when (b.iconKey) {
-                "phone_event" -> Icons.Rounded.PhoneAndroid
                 "event" -> Icons.Rounded.Event
                 "task" -> Icons.Rounded.TaskAlt
                 "wind_down" -> Icons.Rounded.NightsStay
                 else -> Icons.Rounded.Schedule
             }
-            val sourceTag = when {
-                isPhone -> " · Phone"
-                b.sourceTaskId != null -> " · Task"
-                else -> ""
-            }
+            val sourceTag = if (b.sourceTaskId != null) " · Task" else ""
             ScheduledTimelineCard(
                 timeLabel = b.formattedStart(),
                 rangeLabel = "${b.formattedRange()} (${b.formattedDuration()})$sourceTag",

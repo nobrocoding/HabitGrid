@@ -155,14 +155,7 @@ data class UserPreferences(
     // Plan evening Wind Down anchor
     val windDownEnabled: Boolean = true,
     val windDownHour: Int = 22,
-    val windDownMinute: Int = 0,
-    // Phone Local Calendar (CalendarContract) integration
-    val phoneCalendarEnabled: Boolean = false,
-    val phoneCalendarTwoWayWriteEnabled: Boolean = false,
-    val phoneSelectedCalendarIds: Set<String> = emptySet(),
-    val phoneAvailableCalendarsJson: String = "[]",
-    val phoneCalendarLastSyncMillis: Long? = null,
-    val phoneCalendarSyncStatus: String = ""
+    val windDownMinute: Int = 0
 )
 
 class PreferencesRepository(
@@ -228,13 +221,6 @@ class PreferencesRepository(
         val WIND_DOWN_ENABLED = booleanPreferencesKey("wind_down_enabled")
         val WIND_DOWN_HOUR = intPreferencesKey("wind_down_hour")
         val WIND_DOWN_MINUTE = intPreferencesKey("wind_down_minute")
-
-        val PHONE_CALENDAR_ENABLED = booleanPreferencesKey("phone_calendar_enabled")
-        val PHONE_CALENDAR_TWO_WAY_WRITE = booleanPreferencesKey("phone_calendar_two_way_write")
-        val PHONE_SELECTED_CALENDARS = stringPreferencesKey("phone_selected_calendar_ids")
-        val PHONE_AVAILABLE_CALENDARS_JSON = stringPreferencesKey("phone_available_calendars_json")
-        val PHONE_CALENDAR_LAST_SYNC_MILLIS = longPreferencesKey("phone_calendar_last_sync_millis")
-        val PHONE_CALENDAR_SYNC_STATUS = stringPreferencesKey("phone_calendar_sync_status")
 
         fun widgetHabitId(appWidgetId: Int) = longPreferencesKey("widget_habit_$appWidgetId")
         fun widgetConfigJson(appWidgetId: Int) = stringPreferencesKey("widget_config_$appWidgetId")
@@ -318,18 +304,7 @@ class PreferencesRepository(
             lastMotivationLine = prefs[Keys.LAST_MOTIVATION_LINE]?.takeIf { it.isNotBlank() },
             windDownEnabled = prefs[Keys.WIND_DOWN_ENABLED] ?: true,
             windDownHour = (prefs[Keys.WIND_DOWN_HOUR] ?: 22).coerceIn(0, 23),
-            windDownMinute = (prefs[Keys.WIND_DOWN_MINUTE] ?: 0).coerceIn(0, 59),
-            phoneCalendarEnabled = prefs[Keys.PHONE_CALENDAR_ENABLED] ?: false,
-            phoneCalendarTwoWayWriteEnabled = prefs[Keys.PHONE_CALENDAR_TWO_WAY_WRITE] ?: false,
-            phoneSelectedCalendarIds = prefs[Keys.PHONE_SELECTED_CALENDARS]
-                ?.split(",")
-                ?.map { it.trim() }
-                ?.filter { it.isNotEmpty() }
-                ?.toSet()
-                ?: emptySet(),
-            phoneAvailableCalendarsJson = prefs[Keys.PHONE_AVAILABLE_CALENDARS_JSON] ?: "[]",
-            phoneCalendarLastSyncMillis = prefs[Keys.PHONE_CALENDAR_LAST_SYNC_MILLIS],
-            phoneCalendarSyncStatus = prefs[Keys.PHONE_CALENDAR_SYNC_STATUS] ?: ""
+            windDownMinute = (prefs[Keys.WIND_DOWN_MINUTE] ?: 0).coerceIn(0, 59)
         )
     }
 
@@ -691,38 +666,6 @@ class PreferencesRepository(
             prefs[Keys.WIND_DOWN_ENABLED] = enabled
             prefs[Keys.WIND_DOWN_HOUR] = hour.coerceIn(0, 23)
             prefs[Keys.WIND_DOWN_MINUTE] = minute.coerceIn(0, 59)
-        }
-    }
-
-    suspend fun setPhoneCalendarEnabled(enabled: Boolean) {
-        context.dataStore.edit { prefs ->
-            prefs[Keys.PHONE_CALENDAR_ENABLED] = enabled
-            if (!enabled) prefs[Keys.PHONE_CALENDAR_SYNC_STATUS] = ""
-        }
-    }
-
-    suspend fun setPhoneCalendarTwoWayWriteEnabled(enabled: Boolean) {
-        context.dataStore.edit { prefs ->
-            prefs[Keys.PHONE_CALENDAR_TWO_WAY_WRITE] = enabled
-        }
-    }
-
-    suspend fun setPhoneSelectedCalendarIds(ids: Set<String>) {
-        context.dataStore.edit { prefs ->
-            prefs[Keys.PHONE_SELECTED_CALENDARS] = ids.joinToString(",")
-        }
-    }
-
-    suspend fun updatePhoneCalendarDiscoveryCache(calendarsJson: String) {
-        context.dataStore.edit { prefs ->
-            prefs[Keys.PHONE_AVAILABLE_CALENDARS_JSON] = calendarsJson
-        }
-    }
-
-    suspend fun updatePhoneCalendarStatus(status: String, lastSyncMillis: Long?) {
-        context.dataStore.edit { prefs ->
-            prefs[Keys.PHONE_CALENDAR_SYNC_STATUS] = status
-            if (lastSyncMillis != null) prefs[Keys.PHONE_CALENDAR_LAST_SYNC_MILLIS] = lastSyncMillis
         }
     }
 }

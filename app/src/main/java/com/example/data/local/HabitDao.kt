@@ -200,7 +200,7 @@ interface HabitDao {
     @Query("DELETE FROM habit_exceptions")
     suspend fun deleteAllExceptions()
 
-    // Plan Blocks (local + optionally synced Google Calendar events)
+    // Plan Blocks (local time blocks)
     @Query("SELECT * FROM plan_blocks ORDER BY epochDay ASC, startMinutes ASC, id ASC")
     fun observeAllPlanBlocks(): Flow<List<PlanBlockEntity>>
 
@@ -209,9 +209,6 @@ interface HabitDao {
 
     @Query("SELECT * FROM plan_blocks WHERE id = :id")
     suspend fun getPlanBlockById(id: Long): PlanBlockEntity?
-
-    @Query("SELECT * FROM plan_blocks WHERE externalCalendarId = :calendarId AND externalEventId = :eventId LIMIT 1")
-    suspend fun getPlanBlockByExternalId(calendarId: String, eventId: String): PlanBlockEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPlanBlock(block: PlanBlockEntity): Long
@@ -224,9 +221,6 @@ interface HabitDao {
 
     @Query("DELETE FROM plan_blocks WHERE id = :id")
     suspend fun deletePlanBlockById(id: Long)
-
-    @Query("DELETE FROM plan_blocks WHERE externalEventId IS NOT NULL AND externalCalendarId = :calendarId")
-    suspend fun deleteExternalBlocksForCalendar(calendarId: String)
 
     @Query("DELETE FROM plan_blocks")
     suspend fun deleteAllPlanBlocks()

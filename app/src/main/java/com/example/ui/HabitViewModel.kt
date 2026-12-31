@@ -1121,35 +1121,8 @@ class HabitViewModel(
             initialValue = emptyList()
         )
 
-    private val _isSyncingPhoneCalendar = MutableStateFlow(false)
-    val isSyncingPhoneCalendar: StateFlow<Boolean> = _isSyncingPhoneCalendar.asStateFlow()
-
     fun savePlanBlock(block: PlanBlockEntity) {
         viewModelScope.launch {
-            val prefs = preferences.value
-            val ctx = appContextRef
-            val shouldMirrorToPhone = block.id == 0L &&
-                !block.isWindDown &&
-                block.externalEventId == null &&
-                prefs.phoneCalendarEnabled &&
-                prefs.phoneCalendarTwoWayWriteEnabled &&
-                ctx != null &&
-                com.example.sync.PhoneCalendarSyncClient.hasWritePermission(ctx)
-
-            if (shouldMirrorToPhone) {
-                val writeRes = repository.writeLocalBlockToPhoneCalendar(ctx, block)
-                val encoded = writeRes.getOrNull()
-                if (encoded != null && encoded.contains("|")) {
-                    val (calId, evtId) = encoded.split("|", limit = 2)
-                    repository.upsertPlanBlock(
-                        block.copy(
-                            externalCalendarId = calId,
-                            externalEventId = evtId
-                        )
-                    )
-                    return@launch
-                }
-            }
             repository.upsertPlanBlock(block)
         }
     }
@@ -1204,60 +1177,6 @@ class HabitViewModel(
     fun setWindDownConfig(enabled: Boolean, hour: Int, minute: Int) {
         viewModelScope.launch {
             preferencesRepository.setWindDownConfig(enabled, hour, minute)
-        }
-    }
-
-    fun setPhoneCalendarEnabled(context: Context, enabled: Boolean) {
-        val appCtx = context.applicationContext
-        appContextRef = appCtx
-        viewModelScope.launch {
-            preferencesRepository.setPhoneCalendarEnabled(enabled)
-            if (enabled) {
-                syncPhoneCalendarNow(appCtx, silent = false)
-            } else {
-                repository.removeAllPhoneCalendarBlocks()
-                preferencesRepository.updatePhoneCalendarStatus("Off", lastSyncMillis = null)
-                _snackbarEvents.emit("Phone calendar events removed")
-            }
-        }
-    }
-
-    fun setPhoneCalendarTwoWayWriteEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            preferencesRepository.setPhoneCalendarTwoWayWriteEnabled(enabled)
-        }
-    }
-
-    fun setPhoneSelectedCalendarIds(context: Context, ids: Set<String>) {
-        val appCtx = context.applicationContext
-        appContextRef = appCtx
-        viewModelScope.launch {
-            preferencesRepository.setPhoneSelectedCalendarIds(ids)
-            if (preferences.value.phoneCalendarEnabled) {
-                syncPhoneCalendarNow(appCtx, silent = true)
-            }
-        }
-    }
-
-    fun syncPhoneCalendarNow(context: Context, silent: Boolean = false) {
-        if (_isSyncingPhoneCalendar.value) return
-        val appCtx = context.applicationContext
-        appContextRef = appCtx
-        viewModelScope.launch {
-            _isSyncingPhoneCalendar.value = true
-            try {
-                val outcome = repository.syncPhoneCalendar(appCtx, _today.value)
-                if (!silent) {
-                    val msg = when {
-                        !outcome.permissionGranted -> "Calendar permission required to read phone events"
-                        outcome.errorMessage != null -> outcome.errorMessage
-                        else -> "Synced ${outcome.eventsPulled} phone events (${outcome.calendarsFound} calendars)"
-                    }
-                    _snackbarEvents.emit(msg)
-                }
-            } finally {
-                _isSyncingPhoneCalendar.value = false
-            }
         }
     }
 

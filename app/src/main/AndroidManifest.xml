@@ -4,9 +4,6 @@
 
     <!-- Optional network access strictly for user-configured Gemini API insights. -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Optional runtime permissions for Phone Local Calendar (CalendarContract) integration. -->
-    <uses-permission android:name="android.permission.READ_CALENDAR" />
-    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />

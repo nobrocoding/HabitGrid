@@ -33,9 +33,6 @@ data class PlanBlockEntity(
     val endMinutes: Int
         get() = (startMinutes + durationMinutes.coerceAtLeast(15)).coerceAtMost(24 * 60)
 
-    val isExternalCalendarEvent: Boolean
-        get() = !externalEventId.isNullOrBlank()
-
     fun formattedStart(): String = formatMinutes(startMinutes)
     fun formattedEnd(): String = formatMinutes(endMinutes)
     fun formattedRange(): String = "${formattedStart()} – ${formattedEnd()}"

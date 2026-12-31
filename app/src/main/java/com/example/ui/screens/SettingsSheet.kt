@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.VolumeUp
+import android.app.TimePickerDialog
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Intent
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Luggage
+import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Widgets
@@ -145,12 +147,7 @@ fun SettingsBottomSheet(
     onHideRecentsPreviewChange: (Boolean) -> Unit = {},
     onReplayWelcomeTour: () -> Unit = {},
     onSubtleMotivationChange: (Boolean) -> Unit = {},
-    isSyncingPhone: Boolean = false,
-    onWindDownConfigChange: (enabled: Boolean, hour: Int, minute: Int) -> Unit = { _, _, _ -> },
-    onTogglePhoneCalendar: (Boolean) -> Unit = {},
-    onTogglePhoneTwoWayWrite: (Boolean) -> Unit = {},
-    onSelectedPhoneCalendarsChange: (Set<String>) -> Unit = {},
-    onSyncPhoneNow: () -> Unit = {}
+    onWindDownConfigChange: (enabled: Boolean, hour: Int, minute: Int) -> Unit = { _, _, _ -> }
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val highContrast = LocalHighContrast.current
@@ -244,12 +241,7 @@ fun SettingsBottomSheet(
                 onHideRecentsPreviewChange = onHideRecentsPreviewChange,
                 onReplayWelcomeTour = onReplayWelcomeTour,
                 onSubtleMotivationChange = onSubtleMotivationChange,
-                isSyncingPhone = isSyncingPhone,
-                onWindDownConfigChange = onWindDownConfigChange,
-                onTogglePhoneCalendar = onTogglePhoneCalendar,
-                onTogglePhoneTwoWayWrite = onTogglePhoneTwoWayWrite,
-                onSelectedPhoneCalendarsChange = onSelectedPhoneCalendarsChange,
-                onSyncPhoneNow = onSyncPhoneNow
+                onWindDownConfigChange = onWindDownConfigChange
             )
         }
     }
@@ -290,12 +282,7 @@ fun SettingsContentSections(
     onHideRecentsPreviewChange: (Boolean) -> Unit = {},
     onReplayWelcomeTour: () -> Unit = {},
     onSubtleMotivationChange: (Boolean) -> Unit = {},
-    isSyncingPhone: Boolean = false,
-    onWindDownConfigChange: (enabled: Boolean, hour: Int, minute: Int) -> Unit = { _, _, _ -> },
-    onTogglePhoneCalendar: (Boolean) -> Unit = {},
-    onTogglePhoneTwoWayWrite: (Boolean) -> Unit = {},
-    onSelectedPhoneCalendarsChange: (Set<String>) -> Unit = {},
-    onSyncPhoneNow: () -> Unit = {}
+    onWindDownConfigChange: (enabled: Boolean, hour: Int, minute: Int) -> Unit = { _, _, _ -> }
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -933,16 +920,92 @@ fun SettingsContentSections(
         onSubtleMotivationChange = onSubtleMotivationChange
     )
 
-    com.example.ui.components.ConnectedAccountsSection(
-        preferences = preferences,
-        isSyncingPhone = isSyncingPhone,
-        onWindDownConfigChange = onWindDownConfigChange,
-        onTogglePhoneCalendar = onTogglePhoneCalendar,
-        onTogglePhoneTwoWayWrite = onTogglePhoneTwoWayWrite,
-        onSelectedPhoneCalendarsChange = onSelectedPhoneCalendarsChange,
-        onSyncPhoneNow = onSyncPhoneNow,
-        onMessage = onMessage
-    )
+    // Plan section (local evening Wind Down anchor)
+    SettingsSectionLabel("Plan")
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = sectionBorder,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.secondaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.NightsStay,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "Wind down anchor",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (preferences.windDownEnabled) {
+                                "Shown daily at ${com.example.domain.PlanAndTasksDomain.formatMinutesOfDay(preferences.windDownHour * 60 + preferences.windDownMinute)}"
+                            } else {
+                                "Hidden from Plan timeline"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Switch(
+                    checked = preferences.windDownEnabled,
+                    onCheckedChange = {
+                        onWindDownConfigChange(it, preferences.windDownHour, preferences.windDownMinute)
+                    },
+                    modifier = Modifier.testTag("wind_down_toggle")
+                )
+            }
+
+            if (preferences.windDownEnabled) {
+                OutlinedButton(
+                    onClick = {
+                        TimePickerDialog(
+                            context,
+                            { _, h, m -> onWindDownConfigChange(true, h, m) },
+                            preferences.windDownHour,
+                            preferences.windDownMinute,
+                            false
+                        ).show()
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Text(
+                        "Set time · ${com.example.domain.PlanAndTasksDomain.formatMinutesOfDay(preferences.windDownHour * 60 + preferences.windDownMinute)}",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
 
     // Backup & Transfer section
     SettingsSectionLabel("Backup & Transfer")

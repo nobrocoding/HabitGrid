@@ -142,8 +142,11 @@ object PlanAndTasksDomain {
             }
             .toList()
 
-        val blockNodes = deduplicateTimelineBlocks(planBlocks.filter { it.epochDay == epoch })
+        val blockNodes = planBlocks
+            .asSequence()
+            .filter { it.epochDay == epoch && it.externalEventId.isNullOrBlank() }
             .map { TimelineNode.BlockNode(it) }
+            .toList()
 
         val scheduledItems = mutableListOf<Triple<Int, Int, TimelineNode>>()
         habitNodes.forEach { scheduledItems.add(Triple(it.startMinutes, it.endMinutes, it)) }
@@ -202,32 +205,6 @@ object PlanAndTasksDomain {
         }
 
         return result
-    }
-
-    /**
-     * Deduplicates overlapping identical events when multiple calendars synced to the phone
-     * report the same entry at the same time.
-     */
-    fun deduplicateTimelineBlocks(blocks: List<PlanBlockEntity>): List<PlanBlockEntity> {
-        val grouped = linkedMapOf<Triple<Long, Int, String>, PlanBlockEntity>()
-        for (block in blocks) {
-            val normalizedTitle = block.title.trim().lowercase(Locale.getDefault())
-            val key = Triple(block.epochDay, block.startMinutes, normalizedTitle)
-            val existing = grouped[key]
-            if (existing == null) {
-                grouped[key] = block
-            } else {
-                val existingIsPhone = existing.externalCalendarId?.startsWith("phone:") == true
-                val incomingIsPhone = block.externalCalendarId?.startsWith("phone:") == true
-                val preferIncoming = when {
-                    existingIsPhone && !incomingIsPhone && block.externalEventId != null -> true
-                    !existingIsPhone && incomingIsPhone -> false
-                    else -> block.updatedAtMillis >= existing.updatedAtMillis
-                }
-                if (preferIncoming) grouped[key] = block
-            }
-        }
-        return grouped.values.toList()
     }
 
     /**

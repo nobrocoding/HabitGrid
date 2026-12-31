@@ -62,9 +62,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.ui.draw.clipToBounds
 import com.example.data.local.PlanBlockEntity
 import com.example.data.local.TaskEntity
-import com.example.sync.PhoneCalendarSyncClient
 import com.example.ui.components.AppTab
-import com.example.ui.components.CalendarSourcesSheet
 import com.example.ui.components.FloatingBottomNavigationOverlay
 import com.example.ui.components.PlanBlockEditorSheet
 import com.example.ui.components.SlotTaskPickerSheet
@@ -168,7 +166,6 @@ class MainActivity : FragmentActivity() {
             val planBlocks by viewModel.planBlocks.collectAsStateWithLifecycle()
             val taskLists by viewModel.taskLists.collectAsStateWithLifecycle()
             val tasks by viewModel.tasks.collectAsStateWithLifecycle()
-            val isSyncingPhone by viewModel.isSyncingPhoneCalendar.collectAsStateWithLifecycle()
             val navController = rememberNavController()
             val snackbarHostState = remember { SnackbarHostState() }
 
@@ -186,7 +183,6 @@ class MainActivity : FragmentActivity() {
             var showEditorSheet by remember { mutableStateOf(false) }
             var editingHabit by remember { mutableStateOf<HabitEntity?>(null) }
             var showSettingsSheet by remember { mutableStateOf(false) }
-            var showCalendarSourcesSheet by remember { mutableStateOf(false) }
             var showWalletSheet by remember { mutableStateOf(false) }
             var showExceptionsSheet by remember { mutableStateOf(false) }
             var editingExceptionTarget by remember { mutableStateOf<HabitExceptionEntity?>(null) }
@@ -202,7 +198,6 @@ class MainActivity : FragmentActivity() {
             var appLockError by remember { mutableStateOf<String?>(null) }
             var lockPromptSessionId by remember { mutableIntStateOf(0) }
             var promptedSessionId by remember { mutableIntStateOf(-1) }
-            var didAutoSyncPhone by remember { mutableStateOf(false) }
 
             val fgEpoch by foregroundEpoch.collectAsStateWithLifecycle()
 
@@ -306,17 +301,6 @@ class MainActivity : FragmentActivity() {
                 !preferences.aiLocalOnlyMode
             LaunchedEffect(Unit) {
                 viewModel.bindAppContext(applicationContext)
-            }
-            // Silent Phone Local Calendar auto-pull on app open when enabled & permitted
-            LaunchedEffect(preferencesLoaded, preferences.phoneCalendarEnabled) {
-                if (preferencesLoaded &&
-                    preferences.phoneCalendarEnabled &&
-                    !didAutoSyncPhone &&
-                    PhoneCalendarSyncClient.hasReadPermission(applicationContext)
-                ) {
-                    didAutoSyncPhone = true
-                    viewModel.syncPhoneCalendarNow(applicationContext, silent = true)
-                }
             }
             val globalMotivationAssessment = remember(
                 dashboardState.allHabits,
@@ -547,16 +531,7 @@ class MainActivity : FragmentActivity() {
                                                 exceptions = dashboardState.exceptions,
                                                 preferences = preferences,
                                                 coinBalance = dashboardState.coinBalance,
-                                                isRefreshingCalendar = isSyncingPhone,
                                                 snackbarHostState = snackbarHostState,
-                                                onRefreshCalendar = {
-                                                    if (preferences.phoneCalendarEnabled && PhoneCalendarSyncClient.hasReadPermission(applicationContext)) {
-                                                        viewModel.syncPhoneCalendarNow(applicationContext, silent = false)
-                                                    } else if (preferences.phoneCalendarEnabled) {
-                                                        viewModel.postMessage("Grant Calendar permission to refresh phone events")
-                                                    }
-                                                },
-                                                onOpenCalendarConnect = { showCalendarSourcesSheet = true },
                                                 onOpenWallet = { showWalletSheet = true },
                                                 onOpenStats = { navController.navigate(StatsRoute) },
                                                 onOpenSettings = { showSettingsSheet = true },
@@ -776,12 +751,7 @@ class MainActivity : FragmentActivity() {
                                 onHideRecentsPreviewChange = viewModel::setHideRecentsPreview,
                                 onReplayWelcomeTour = { isReplayingWelcomeTour = true },
                                 onSubtleMotivationChange = viewModel::setSubtleMotivationEnabled,
-                                isSyncingPhone = isSyncingPhone,
-                                onWindDownConfigChange = viewModel::setWindDownConfig,
-                                onTogglePhoneCalendar = { enabled -> viewModel.setPhoneCalendarEnabled(applicationContext, enabled) },
-                                onTogglePhoneTwoWayWrite = viewModel::setPhoneCalendarTwoWayWriteEnabled,
-                                onSelectedPhoneCalendarsChange = { ids -> viewModel.setPhoneSelectedCalendarIds(applicationContext, ids) },
-                                onSyncPhoneNow = { viewModel.syncPhoneCalendarNow(applicationContext, silent = false) }
+                                onWindDownConfigChange = viewModel::setWindDownConfig
                             )
                         }
 
@@ -837,7 +807,6 @@ class MainActivity : FragmentActivity() {
                         detailSheetHabitId == null &&
                         !showEditorSheet &&
                         !showSettingsSheet &&
-                        !showCalendarSourcesSheet &&
                         !showWalletSheet &&
                         !showExceptionsSheet &&
                         !showPlanBlockSheet &&
@@ -1105,26 +1074,7 @@ class MainActivity : FragmentActivity() {
                             isReplayingWelcomeTour = true
                         },
                         onSubtleMotivationChange = viewModel::setSubtleMotivationEnabled,
-                        isSyncingPhone = isSyncingPhone,
-                        onWindDownConfigChange = viewModel::setWindDownConfig,
-                        onTogglePhoneCalendar = { enabled -> viewModel.setPhoneCalendarEnabled(applicationContext, enabled) },
-                        onTogglePhoneTwoWayWrite = viewModel::setPhoneCalendarTwoWayWriteEnabled,
-                        onSelectedPhoneCalendarsChange = { ids -> viewModel.setPhoneSelectedCalendarIds(applicationContext, ids) },
-                        onSyncPhoneNow = { viewModel.syncPhoneCalendarNow(applicationContext, silent = false) }
-                    )
-                }
-
-                // Plan -> Import Calendar (Zero-Login Phone Local Calendar) Sheet
-                if (allowModals && showCalendarSourcesSheet) {
-                    CalendarSourcesSheet(
-                        preferences = preferences,
-                        isSyncingPhone = isSyncingPhone,
-                        onDismiss = { showCalendarSourcesSheet = false },
-                        onTogglePhoneCalendar = { enabled -> viewModel.setPhoneCalendarEnabled(applicationContext, enabled) },
-                        onTogglePhoneTwoWayWrite = viewModel::setPhoneCalendarTwoWayWriteEnabled,
-                        onSelectedPhoneCalendarsChange = { ids -> viewModel.setPhoneSelectedCalendarIds(applicationContext, ids) },
-                        onSyncPhoneNow = { viewModel.syncPhoneCalendarNow(applicationContext, silent = false) },
-                        onMessage = viewModel::postMessage
+                        onWindDownConfigChange = viewModel::setWindDownConfig
                     )
                 }
 

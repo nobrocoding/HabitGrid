@@ -156,50 +156,41 @@ class PlanAndTasksDomainTest {
     }
 
     @Test
-    fun deduplicateTimelineBlocks_prefersGoogleApiOverPhoneCalendar() {
-        val epoch = LocalDate.of(2026, 12, 31).toEpochDay()
-        val phoneDup = PlanBlockEntity(
+    fun buildTimelineNodes_excludesLegacyExternalCalendarBlocks() {
+        val date = LocalDate.of(2026, 12, 31)
+        val epoch = date.toEpochDay()
+        val legacyExternal = PlanBlockEntity(
             id = 1L,
-            title = "Team Standup",
+            title = "Legacy Imported Event",
             epochDay = epoch,
             startMinutes = 9 * 60 + 30,
             durationMinutes = 30,
             externalCalendarId = "phone:42",
             externalEventId = "phone_evt:100:12345"
         )
-        val googleMatch = PlanBlockEntity(
-            id = 2L,
-            title = "  team standup ",
-            epochDay = epoch,
-            startMinutes = 9 * 60 + 30,
-            durationMinutes = 30,
-            externalCalendarId = "primary",
-            externalEventId = "g_evt_999"
-        )
-        val phoneUnique = PlanBlockEntity(
-            id = 3L,
-            title = "Dentist",
-            epochDay = epoch,
-            startMinutes = 14 * 60,
-            durationMinutes = 60,
-            externalCalendarId = "phone:7",
-            externalEventId = "phone_evt:200:67890"
-        )
         val localBlock = PlanBlockEntity(
-            id = 4L,
+            id = 2L,
             title = "Focus Writing",
             epochDay = epoch,
             startMinutes = 11 * 60,
             durationMinutes = 60
         )
 
-        val result = PlanAndTasksDomain.deduplicateTimelineBlocks(
-            listOf(phoneDup, googleMatch, phoneUnique, localBlock)
+        val nodes = PlanAndTasksDomain.buildTimelineNodes(
+            date = date,
+            today = date,
+            nowTime = java.time.LocalTime.of(8, 0),
+            habitsWithLogs = emptyList(),
+            planBlocks = listOf(legacyExternal, localBlock),
+            exceptions = emptyList(),
+            vacationModeEnabled = false,
+            vacationSinceEpochDay = null,
+            windDownEnabled = true,
+            windDownHour = 22,
+            windDownMinute = 0
         )
-        assertEquals(3, result.size)
-        assertTrue(result.any { it.id == 2L })
-        assertFalse(result.any { it.id == 1L })
-        assertTrue(result.any { it.id == 3L })
-        assertTrue(result.any { it.id == 4L })
+        val blockIds = nodes.filterIsInstance<TimelineNode.BlockNode>().map { it.block.id }
+        assertEquals(listOf(2L), blockIds)
+        assertTrue(nodes.any { it is TimelineNode.WindDownNode })
     }
 }

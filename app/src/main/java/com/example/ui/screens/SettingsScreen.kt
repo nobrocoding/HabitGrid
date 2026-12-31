@@ -72,12 +72,7 @@ fun SettingsScreen(
     onHideRecentsPreviewChange: (Boolean) -> Unit = {},
     onReplayWelcomeTour: () -> Unit = {},
     onSubtleMotivationChange: (Boolean) -> Unit = {},
-    isSyncingPhone: Boolean = false,
-    onWindDownConfigChange: (enabled: Boolean, hour: Int, minute: Int) -> Unit = { _, _, _ -> },
-    onTogglePhoneCalendar: (Boolean) -> Unit = {},
-    onTogglePhoneTwoWayWrite: (Boolean) -> Unit = {},
-    onSelectedPhoneCalendarsChange: (Set<String>) -> Unit = {},
-    onSyncPhoneNow: () -> Unit = {}
+    onWindDownConfigChange: (enabled: Boolean, hour: Int, minute: Int) -> Unit = { _, _, _ -> }
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
@@ -153,12 +148,7 @@ fun SettingsScreen(
                     onHideRecentsPreviewChange = onHideRecentsPreviewChange,
                     onReplayWelcomeTour = onReplayWelcomeTour,
                     onSubtleMotivationChange = onSubtleMotivationChange,
-                    isSyncingPhone = isSyncingPhone,
-                    onWindDownConfigChange = onWindDownConfigChange,
-                    onTogglePhoneCalendar = onTogglePhoneCalendar,
-                    onTogglePhoneTwoWayWrite = onTogglePhoneTwoWayWrite,
-                    onSelectedPhoneCalendarsChange = onSelectedPhoneCalendarsChange,
-                    onSyncPhoneNow = onSyncPhoneNow
+                    onWindDownConfigChange = onWindDownConfigChange
                 )
             }
         }
