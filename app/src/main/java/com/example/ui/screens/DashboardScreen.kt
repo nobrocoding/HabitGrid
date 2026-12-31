@@ -184,13 +184,13 @@ fun DashboardScreen(
         onReorderHabits(current.map { it.habit.id })
     }
 
-    val autoScrollEdgePx = remember(LocalDensity.current) { with(LocalDensity.current) { 96.dp.toPx() } }
-    val autoScrollMaxStepPx = remember(LocalDensity.current) { with(LocalDensity.current) { 14.dp.toPx() } }
+    val density = LocalDensity.current
+    val autoScrollEdgePx = remember(density) { with(density) { 96.dp.toPx() } }
+    val autoScrollMaxStepPx = remember(density) { with(density) { 14.dp.toPx() } }
     val localBackdrop = rememberLiquidGlassBackdrop()
     val backdrop = sharedBackdrop ?: localBackdrop
     backdrop.bindToScroll(listState)
     backdrop.bindToGridScroll(gridState)
-    val density = LocalDensity.current
     val collapseRangePx = remember(density) { with(density) { 68.dp.toPx() } }
 
     var isFabExpanded by remember { mutableStateOf(true) }
