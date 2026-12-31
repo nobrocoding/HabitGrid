@@ -1,6 +1,7 @@
 package com.example.ui.theme
 
 import androidx.compose.material3.Typography
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -28,37 +29,43 @@ val PlusJakartaSansFontFamily = FontFamily(
 /** Apply to clocks, counters, streaks, and KPI figures so numbers align cleanly without jitter. */
 val TabularFeatures = "tnum"
 
+private val DisplayPlatformStyle = PlatformTextStyle(includeFontPadding = true)
+
 val Typography = Typography(
     displayLarge = TextStyle(
         fontFamily = PlusJakartaSansFontFamily,
         fontWeight = FontWeight.ExtraBold,
         fontSize = 44.sp,
-        lineHeight = 48.sp,
+        lineHeight = 54.sp,
         letterSpacing = (-1.76).sp,
-        fontFeatureSettings = TabularFeatures
+        fontFeatureSettings = TabularFeatures,
+        platformStyle = DisplayPlatformStyle
     ),
     displayMedium = TextStyle(
         fontFamily = PlusJakartaSansFontFamily,
         fontWeight = FontWeight.ExtraBold,
         fontSize = 38.sp,
-        lineHeight = 42.sp,
+        lineHeight = 47.sp,
         letterSpacing = (-1.52).sp,
-        fontFeatureSettings = TabularFeatures
+        fontFeatureSettings = TabularFeatures,
+        platformStyle = DisplayPlatformStyle
     ),
     displaySmall = TextStyle(
         fontFamily = PlusJakartaSansFontFamily,
         fontWeight = FontWeight.ExtraBold,
         fontSize = 34.sp,
-        lineHeight = 38.sp,
+        lineHeight = 42.sp,
         letterSpacing = (-1.02).sp,
-        fontFeatureSettings = TabularFeatures
+        fontFeatureSettings = TabularFeatures,
+        platformStyle = DisplayPlatformStyle
     ),
     headlineLarge = TextStyle(
         fontFamily = PlusJakartaSansFontFamily,
         fontWeight = FontWeight.ExtraBold,
         fontSize = 32.sp,
-        lineHeight = 36.sp,
-        letterSpacing = (-0.96).sp
+        lineHeight = 40.sp,
+        letterSpacing = (-0.96).sp,
+        platformStyle = DisplayPlatformStyle
     ),
     headlineMedium = TextStyle(
         fontFamily = PlusJakartaSansFontFamily,

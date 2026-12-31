@@ -65,6 +65,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -273,7 +274,9 @@ fun LiquidGlassSurface(
                     )
                 } else Modifier
             )
-            .clip(shape),
+            .then(
+                if (effectiveAlpha > 0.02f) Modifier.clip(shape) else Modifier
+            ),
         contentAlignment = contentAlignment
     ) {
         // Real blurred backdrop slice (API 31+ Offscreen GPU blur + saturation boost).
@@ -541,8 +544,8 @@ fun FloatingLiquidGlassHeader(
         clamped
     )
     val titleLineHeight = androidx.compose.ui.unit.lerp(
-        androidx.compose.ui.unit.TextUnit(40f, androidx.compose.ui.unit.TextUnitType.Sp),
-        androidx.compose.ui.unit.TextUnit(24f, androidx.compose.ui.unit.TextUnitType.Sp),
+        androidx.compose.ui.unit.TextUnit(44f, androidx.compose.ui.unit.TextUnitType.Sp),
+        androidx.compose.ui.unit.TextUnit(26f, androidx.compose.ui.unit.TextUnitType.Sp),
         clamped
     )
     val titleLetterSpacing = androidx.compose.ui.unit.lerp(
@@ -550,18 +553,18 @@ fun FloatingLiquidGlassHeader(
         androidx.compose.ui.unit.TextUnit(-0.4f, androidx.compose.ui.unit.TextUnitType.Sp),
         clamped
     )
-    val expandedDropPx = with(density) { 52.dp.toPx() }
+    val expandedDropPx = with(density) { 50.dp.toPx() }
     val titleOffsetY = expandedDropPx * (1f - clamped)
     val collapsedLeadingShiftPx = with(density) { if (leadingIcon != null) 50.dp.toPx() else 0.dp.toPx() }
     val titleOffsetX = collapsedLeadingShiftPx * clamped
     val pillPadH = (16f * pillAlpha).dp
-    val pillPadV = (10f * pillAlpha).dp
+    val pillPadV = (8f * pillAlpha).dp
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
-            .height(106.dp)
+            .height(110.dp)
     ) {
         if (leadingIcon != null) {
             Box(
@@ -578,7 +581,7 @@ fun FloatingLiquidGlassHeader(
         Box(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .height(48.dp)
+                .heightIn(min = 48.dp)
                 .graphicsLayer {
                     translationX = titleOffsetX
                     translationY = titleOffsetY
@@ -598,12 +601,16 @@ fun FloatingLiquidGlassHeader(
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = titleFontSize,
                         lineHeight = titleLineHeight,
-                        letterSpacing = titleLetterSpacing
+                        letterSpacing = titleLetterSpacing,
+                        platformStyle = PlatformTextStyle(includeFontPadding = true)
                     ),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     softWrap = false,
-                    modifier = Modifier.padding(horizontal = pillPadH, vertical = pillPadV)
+                    modifier = Modifier.padding(
+                        horizontal = pillPadH,
+                        vertical = if (pillAlpha > 0.02f) pillPadV else 4.dp
+                    )
                 )
             }
         }
