@@ -44,8 +44,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ai.SecureKeyStore
 import com.example.security.AppLockManager
 import com.example.security.AuthAvailability
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import com.example.ai.SmartModelSwitcher
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -96,7 +100,7 @@ import com.example.data.local.UserPreferences
 import com.example.ui.AiInsightUiState
 import com.example.ui.theme.LocalHighContrast
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AiSettingsSection(
     preferences: UserPreferences,
@@ -709,6 +713,94 @@ fun AiSettingsSection(
                             },
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                         )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Smart Free-Tier Model Switching (default OFF, Free-Tier text-only models only)
+                    preferences.aiLastAutoSwitchedModel?.let { switchedId ->
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = "Auto-switched: $switchedId",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                            Text(
+                                text = "Smart Model Switching",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Auto-rotates Free-Tier text models only on cap/429 (never paid models)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = preferences.aiSmartSwitchingEnabled,
+                            onCheckedChange = { enabled ->
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                limitScope.launch { prefsRepo.setAiSmartSwitchingEnabled(enabled) }
+                            },
+                            modifier = Modifier.testTag("ai_smart_switching_switch")
+                        )
+                    }
+
+                    AnimatedVisibility(visible = preferences.aiSmartSwitchingEnabled) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Smart Switching Exceptions (tap to exclude)",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                SmartModelSwitcher.FREE_TIER_SWITCH_POOL.forEach { poolId ->
+                                    val isExcluded = poolId in preferences.aiExcludedSwitchModels
+                                    FilterChip(
+                                        selected = isExcluded,
+                                        onClick = {
+                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                            val next = if (isExcluded) {
+                                                preferences.aiExcludedSwitchModels - poolId
+                                            } else {
+                                                preferences.aiExcludedSwitchModels + poolId
+                                            }
+                                            limitScope.launch { prefsRepo.setAiExcludedSwitchModels(next) }
+                                        },
+                                        label = {
+                                            Text(
+                                                text = if (isExcluded) "Skip $poolId" else poolId,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                maxLines = 1
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))

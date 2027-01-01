@@ -130,6 +130,10 @@ data class UserPreferences(
     val aiEnforceAppLimits: Boolean = true,
     val aiModelOverridesJson: String = "{}",
     val aiModelUsageJson: String = "{}",
+    // Smart Free-Tier Model Switching (default OFF, strictly Free-Tier text models only)
+    val aiSmartSwitchingEnabled: Boolean = false,
+    val aiExcludedSwitchModels: Set<String> = emptySet(),
+    val aiLastAutoSwitchedModel: String? = null,
     // Customizable Gemini model picker (persisted alongside encrypted key)
     val aiSelectedModelId: String = "gemini-2.5-flash",
     val aiSelectedModelDisplayName: String = "Gemini 2.5 Flash",
@@ -216,6 +220,10 @@ class PreferencesRepository(
         val AI_ENFORCE_LIMITS = booleanPreferencesKey("ai_enforce_app_limits")
         val AI_MODEL_OVERRIDES_JSON = stringPreferencesKey("ai_model_overrides_json")
         val AI_MODEL_USAGE_JSON = stringPreferencesKey("ai_model_usage_json")
+        val AI_SMART_SWITCHING_ENABLED = booleanPreferencesKey("ai_smart_switching_enabled")
+        val AI_EXCLUDED_SWITCH_MODELS = stringPreferencesKey("ai_excluded_switch_models")
+        val AI_LAST_AUTO_SWITCHED = stringPreferencesKey("ai_last_auto_switched_model")
+        fun wrappedAiCopyKey(periodKey: String) = stringPreferencesKey(periodKey)
         val AI_SELECTED_MODEL_ID = stringPreferencesKey("ai_selected_model_id")
         val AI_SELECTED_MODEL_NAME = stringPreferencesKey("ai_selected_model_name")
         val AI_MODELS_CACHE_JSON = stringPreferencesKey("ai_models_cache_json")
@@ -307,6 +315,14 @@ class PreferencesRepository(
             aiEnforceAppLimits = prefs[Keys.AI_ENFORCE_LIMITS] ?: true,
             aiModelOverridesJson = prefs[Keys.AI_MODEL_OVERRIDES_JSON] ?: "{}",
             aiModelUsageJson = prefs[Keys.AI_MODEL_USAGE_JSON] ?: "{}",
+            aiSmartSwitchingEnabled = prefs[Keys.AI_SMART_SWITCHING_ENABLED] ?: false,
+            aiExcludedSwitchModels = prefs[Keys.AI_EXCLUDED_SWITCH_MODELS]
+                ?.split(",")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toSet()
+                ?: emptySet(),
+            aiLastAutoSwitchedModel = prefs[Keys.AI_LAST_AUTO_SWITCHED]?.takeIf { it.isNotBlank() },
             aiSelectedModelId = prefs[Keys.AI_SELECTED_MODEL_ID]?.takeIf { it.isNotBlank() } ?: "gemini-2.5-flash",
             aiSelectedModelDisplayName = prefs[Keys.AI_SELECTED_MODEL_NAME]?.takeIf { it.isNotBlank() } ?: "Gemini 2.5 Flash",
             aiAvailableModelsCache = prefs[Keys.AI_MODELS_CACHE_JSON]?.takeIf { it.isNotBlank() }?.let { raw ->
@@ -431,7 +447,55 @@ class PreferencesRepository(
             prefs[Keys.AI_DAILY_TOKENS_USED] = 0
             prefs[Keys.AI_MONTHLY_TOKENS_USED] = 0
             prefs[Keys.AI_RECENT_REQUESTS] = ""
+            prefs.remove(Keys.AI_LAST_AUTO_SWITCHED)
         }
+    }
+
+    suspend fun setAiSmartSwitchingEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.AI_SMART_SWITCHING_ENABLED] = enabled
+            if (!enabled) prefs.remove(Keys.AI_LAST_AUTO_SWITCHED)
+        }
+    }
+
+    suspend fun setAiExcludedSwitchModels(ids: Set<String>) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.AI_EXCLUDED_SWITCH_MODELS] = ids.joinToString(",")
+        }
+    }
+
+    suspend fun recordAiUsageForModel(
+        modelId: String,
+        tokensUsed: Int,
+        wasAutoSwitched: Boolean = false,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        val key = com.example.ai.GeminiInsightsClient.sanitizeModelId(modelId)
+        val todayEpoch = LocalDate.now().toEpochDay()
+        val currentYm = YearMonth.now().toString()
+        context.dataStore.edit { prefs ->
+            val map = com.example.ai.AiLimitPresets.decodeUsageMap(prefs[Keys.AI_MODEL_USAGE_JSON] ?: "{}").toMutableMap()
+            val cur = com.example.ai.AiLimitPresets.normalizedUsageFor(key, map, nowMillis, todayEpoch, currentYm)
+            map[key] = cur.copy(
+                rpdUsed = cur.rpdUsed + 1,
+                dailyTokensUsed = cur.dailyTokensUsed + tokensUsed.coerceAtLeast(0),
+                monthlyTokensUsed = cur.monthlyTokensUsed + tokensUsed.coerceAtLeast(0),
+                recentRequestTimestamps = (cur.recentRequestTimestamps + nowMillis).takeLast(200)
+            )
+            prefs[Keys.AI_MODEL_USAGE_JSON] = com.example.ai.AiLimitPresets.encodeUsageMap(map)
+            if (wasAutoSwitched) {
+                prefs[Keys.AI_LAST_AUTO_SWITCHED] = key
+            } else {
+                prefs.remove(Keys.AI_LAST_AUTO_SWITCHED)
+            }
+        }
+    }
+
+    suspend fun getWrappedAiCopyJson(periodKey: String): String? =
+        context.dataStore.data.first()[Keys.wrappedAiCopyKey(periodKey)]
+
+    suspend fun setWrappedAiCopyJson(periodKey: String, json: String) {
+        context.dataStore.edit { it[Keys.wrappedAiCopyKey(periodKey)] = json }
     }
 
     suspend fun setAiSelectedModel(modelId: String, displayName: String) {

@@ -202,6 +202,26 @@ fun WrappedStoryOverlay(
     val isRingerNormal = remember(context) { WrappedSoundEngine.isRingerNormal(context) }
     val soundEffectiveOn = !userMuted && preferences.celebrationSoundEnabled && isRingerNormal
 
+    // Optional cached AI-generated Wrapped copy (strictly text-in/text-out, instant local fallback)
+    var aiCopy by remember(summary.period.storageKey) { mutableStateOf<com.example.ai.WrappedAiCopy?>(null) }
+    var aiRegenTick by remember(summary.period.storageKey) { mutableIntStateOf(0) }
+    val aiEnabled = preferences.aiHasApiKey && !preferences.aiLocalOnlyMode
+    LaunchedEffect(summary.period.storageKey, aiEnabled, aiRegenTick) {
+        if (!aiEnabled) {
+            aiCopy = null
+            return@LaunchedEffect
+        }
+        val repo = com.example.di.AppContainer.get(context.applicationContext).preferencesRepository
+        val loaded = com.example.ai.WrappedAiCopyGenerator.generateOrLoadCached(
+            preferencesRepository = repo,
+            summary = summary,
+            forceRegenerate = aiRegenTick > 0
+        )
+        if (loaded != null) {
+            aiCopy = loaded
+        }
+    }
+
     val scheme = remember(activePalette, systemDark, highContrast) {
         resolveWrappedScheme(activePalette, systemDark, highContrast)
     }
@@ -380,7 +400,7 @@ fun WrappedStoryOverlay(
                         0 -> OpenerStorySlide(summary, backdrop, scheme, highContrast, isActive)
                         1 -> BigNumberStorySlide(summary, backdrop, scheme, highContrast, isActive)
                         2 -> PowerDayStorySlide(summary, backdrop, scheme, highContrast, isActive)
-                        3 -> ArchetypeStorySlide(summary, backdrop, scheme, highContrast, isActive)
+                        3 -> ArchetypeStorySlide(summary, backdrop, scheme, highContrast, isActive, aiCopy)
                         4 -> MvpHabitStorySlide(summary, backdrop, scheme, darkVioletScheme, highContrast, isActive)
                         5 -> StreaksComebacksStorySlide(summary, backdrop, scheme, highContrast, isActive)
                         6 -> HeatmapWaveStorySlide(summary, backdrop, scheme, darkVermilionScheme, highContrast, isActive)
@@ -1350,7 +1370,8 @@ private fun ArchetypeStorySlide(
     backdrop: StorySlideBackdrop,
     scheme: ColorScheme,
     highContrast: Boolean,
-    isActive: Boolean
+    isActive: Boolean,
+    aiCopy: com.example.ai.WrappedAiCopy? = null
 ) {
     val result = summary.archetype
     val persona = result.archetype
@@ -1466,7 +1487,7 @@ private fun ArchetypeStorySlide(
 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = persona.badge,
+                    text = aiCopy?.personaBadge ?: persona.badge,
                     fontFamily = PlusJakartaSansFontFamily,
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 11.sp,
@@ -1480,7 +1501,7 @@ private fun ArchetypeStorySlide(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = persona.title,
+                    text = aiCopy?.personaTitle ?: persona.title,
                     fontFamily = PlusJakartaSansFontFamily,
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 38.sp,
@@ -1501,7 +1522,7 @@ private fun ArchetypeStorySlide(
 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = persona.description,
+                    text = aiCopy?.personaDescription ?: persona.description,
                     fontFamily = PlusJakartaSansFontFamily,
                     fontWeight = FontWeight.Medium,
                     fontSize = 17.sp,
