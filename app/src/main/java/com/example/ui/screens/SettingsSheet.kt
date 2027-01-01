@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,7 +41,6 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Upload
-import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.VolumeUp
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
@@ -52,6 +52,8 @@ import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Luggage
 import androidx.compose.material.icons.rounded.PlayCircleOutline
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.OutlinedButton
@@ -61,10 +63,13 @@ import com.example.data.local.WeekStartDay
 import com.example.notifications.StreakExpiryNotifications
 import com.example.security.AppLockManager
 import com.example.security.AuthAvailability
+import com.example.security.findFragmentActivity
 import com.example.tile.TileConfigActivity
 import com.example.ui.AiInsightUiState
 import com.example.widget.HabitWidgetReceiver
 import com.example.widget.WidgetConfigActivity
+import com.example.widget.WidgetKind
+import com.example.widget.WidgetRefreshHelper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -104,7 +109,9 @@ import com.example.R
 import com.example.data.local.SeedPalette
 import com.example.data.local.ThemeMode
 import com.example.data.local.UserPreferences
+import com.example.ui.components.AdvancedHapticsCard
 import com.example.ui.components.AiSettingsSection
+import com.example.ui.components.HapticSettingsCallbacks
 import com.example.ui.theme.HabitPalettes
 import com.example.ui.theme.LocalHighContrast
 import com.example.ui.theme.LocalIsDarkTheme
@@ -168,7 +175,10 @@ fun SettingsBottomSheet(
     onTasksFeatureEnabledChange: (Boolean) -> Unit = {},
     onAssistantShortcutsEnabledChange: (Boolean) -> Unit = {},
     onOpenPrivateVault: () -> Unit = {},
-    alertCallbacks: AlertSettingsCallbacks = AlertSettingsCallbacks()
+    alertCallbacks: AlertSettingsCallbacks = AlertSettingsCallbacks(),
+    onGroupByTimeOfDayChange: (Boolean) -> Unit = {},
+    onAutoAssignTimeOfDay: () -> Unit = {},
+    hapticCallbacks: HapticSettingsCallbacks = HapticSettingsCallbacks(onEnabledChange = onHapticsChange)
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val highContrast = LocalHighContrast.current
@@ -265,7 +275,10 @@ fun SettingsBottomSheet(
                 onTasksFeatureEnabledChange = onTasksFeatureEnabledChange,
                 onAssistantShortcutsEnabledChange = onAssistantShortcutsEnabledChange,
                 onOpenPrivateVault = onOpenPrivateVault,
-                alertCallbacks = alertCallbacks
+                alertCallbacks = alertCallbacks,
+                onGroupByTimeOfDayChange = onGroupByTimeOfDayChange,
+                onAutoAssignTimeOfDay = onAutoAssignTimeOfDay,
+                hapticCallbacks = hapticCallbacks
             )
         }
     }
@@ -309,7 +322,10 @@ fun SettingsContentSections(
     onTasksFeatureEnabledChange: (Boolean) -> Unit = {},
     onAssistantShortcutsEnabledChange: (Boolean) -> Unit = {},
     onOpenPrivateVault: () -> Unit = {},
-    alertCallbacks: AlertSettingsCallbacks = AlertSettingsCallbacks()
+    alertCallbacks: AlertSettingsCallbacks = AlertSettingsCallbacks(),
+    onGroupByTimeOfDayChange: (Boolean) -> Unit = {},
+    onAutoAssignTimeOfDay: () -> Unit = {},
+    hapticCallbacks: HapticSettingsCallbacks = HapticSettingsCallbacks(onEnabledChange = onHapticsChange)
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -570,6 +586,106 @@ fun SettingsContentSections(
                     }
                 }
             }
+
+            Spacer(modifier = Modifier.height(14.dp))
+            HorizontalDivider(
+                color = if (highContrast) MaterialTheme.colorScheme.outlineVariant
+                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Optional Time-of-Day Grouping toggle
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onGroupByTimeOfDayChange(!preferences.groupHabitsByTimeOfDay)
+                    }
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Schedule,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = "Group habits by time of day",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Morning, Afternoon, Evening, Night, Midnight & Anytime",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Switch(
+                    checked = preferences.groupHabitsByTimeOfDay,
+                    onCheckedChange = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onGroupByTimeOfDayChange(it)
+                    },
+                    modifier = Modifier.testTag("group_time_of_day_switch")
+                )
+            }
+
+            AnimatedVisibility(visible = preferences.groupHabitsByTimeOfDay) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            onAutoAssignTimeOfDay()
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("auto_assign_time_of_day_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Auto-assign from reminder times")
+                    }
+                    Text(
+                        text = "Only updates Anytime habits with a reminder set",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                }
+            }
         }
     }
 
@@ -680,8 +796,8 @@ fun SettingsContentSections(
         modifier = Modifier.fillMaxWidth()
     ) {
         val appWidgetManager = remember(context) { AppWidgetManager.getInstance(context) }
-        val widgetIds = remember(context, preferences) {
-            appWidgetManager?.getAppWidgetIds(ComponentName(context, HabitWidgetReceiver::class.java))?.toList().orEmpty()
+        val placedWidgets = remember(context, preferences) {
+            WidgetRefreshHelper.allPlacedWidgets(context)
         }
         val canPin = remember(appWidgetManager) {
             appWidgetManager?.isRequestPinAppWidgetSupported == true
@@ -710,39 +826,44 @@ fun SettingsContentSections(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (widgetIds.isEmpty()) "No widgets placed yet" else "${widgetIds.size} active widget${if (widgetIds.size == 1) "" else "s"}",
+                        text = if (placedWidgets.isEmpty()) "5 Expressive Widgets" else "${placedWidgets.size} active widget${if (placedWidgets.size == 1) "" else "s"}",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Customize layouts, streaks, frosted style & quick-log",
+                        text = "Long-press your home screen → Widgets → HabitGrid to add any style",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
-            if (widgetIds.isNotEmpty()) {
+            Text(
+                text = "Habit Focus · Today Progress · Heatmap · Single-Habit · Today Stack",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (placedWidgets.isNotEmpty()) {
                 HorizontalDivider(
                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (highContrast) 1f else 0.45f)
                 )
-                widgetIds.forEachIndexed { idx, widgetId ->
+                placedWidgets.forEachIndexed { idx, info ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .clickable {
                                 val editIntent = Intent(context, WidgetConfigActivity::class.java).apply {
-                                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+                                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, info.appWidgetId)
                                 }
                                 context.startActivity(editIntent)
                             }
                             .padding(horizontal = 8.dp, vertical = 10.dp)
-                            .testTag("settings_edit_widget_$widgetId"),
+                            .testTag("settings_edit_widget_${info.appWidgetId}"),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Widget #${idx + 1} · Edit layout & habit",
+                            text = "${info.kind.shortTitle} #${idx + 1} · Edit theme & habit",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -755,24 +876,46 @@ fun SettingsContentSections(
                     }
                 }
             }
-            if (canPin) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (canPin) {
+                    OutlinedButton(
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            val provider = ComponentName(context, HabitWidgetReceiver::class.java)
+                            val pinned = appWidgetManager?.requestPinAppWidget(provider, null, null) == true
+                            if (!pinned) {
+                                onMessage("Long-press your home screen to add HabitGrid widgets")
+                            }
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_pin_widget_button")
+                    ) {
+                        Icon(Icons.Rounded.Widgets, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Add Widget", maxLines = 1)
+                    }
+                }
                 OutlinedButton(
                     onClick = {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        val provider = ComponentName(context, HabitWidgetReceiver::class.java)
-                        val pinned = appWidgetManager?.requestPinAppWidget(provider, null, null) == true
-                        if (!pinned) {
-                            onMessage("Long-press your home screen to add HabitGrid widgets")
+                        scope.launch {
+                            WidgetRefreshHelper.refreshAllWidgets(context)
+                            onMessage("Home screen widgets refreshed")
                         }
                     },
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("settings_pin_widget_button")
+                        .let { if (canPin) it else it.fillMaxWidth() }
+                        .testTag("settings_refresh_widgets_button")
                 ) {
-                    Icon(Icons.Rounded.Widgets, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Add Widget to Home Screen")
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Refresh Widgets", maxLines = 1)
                 }
             }
         }
@@ -821,7 +964,8 @@ fun SettingsContentSections(
                     if (!enable) {
                         onAppLockEnabledChange(false)
                     } else {
-                        when (AppLockManager.checkAvailability(context)) {
+                        val authContext = context.findFragmentActivity() ?: context
+                        when (AppLockManager.checkAvailability(authContext)) {
                             AuthAvailability.Available -> onAppLockEnabledChange(true)
                             AuthAvailability.NoDeviceLock -> onMessage("Set up a screen lock (PIN, pattern, or biometric) in Android Settings first")
                             AuthAvailability.HardwareUnavailable -> onMessage("Biometric or device credential lock isn't available on this device")
@@ -878,7 +1022,7 @@ fun SettingsContentSections(
                 },
                 testTag = "hide_recents_switch"
             )
-            // Discreet, low-profile Private Vault entry (no count, no badge, no hint)
+            // Discreet Private Vault entry — completely independent of App Lock
             Spacer(modifier = Modifier.height(6.dp))
             HorizontalDivider(
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (highContrast) 1f else 0.45f)
@@ -886,9 +1030,10 @@ fun SettingsContentSections(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .clickable(onClick = onOpenPrivateVault)
-                    .padding(vertical = 12.dp, horizontal = 2.dp)
+                    .padding(vertical = 10.dp, horizontal = 2.dp)
                     .testTag("open_private_vault_row"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -899,11 +1044,18 @@ fun SettingsContentSections(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp)
                 )
-                Text(
-                    text = "Private Vault",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Private Vault",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Own lock (fingerprint or custom PIN) · works with App Lock off",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                    )
+                }
             }
         }
     }
@@ -942,19 +1094,14 @@ fun SettingsContentSections(
                 },
                 testTag = "celebration_sound_switch"
             )
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (highContrast) 1f else 0.45f)
-            )
-            SettingsToggleRow(
-                icon = Icons.Rounded.Vibration,
-                title = "Haptics",
-                subtitle = "Tactile feedback on taps and celebrations",
-                checked = preferences.hapticsEnabled,
-                onCheckedChange = { onHapticsChange(it) },
-                testTag = "haptics_switch"
-            )
         }
     }
+
+    AdvancedHapticsCard(
+        settings = preferences.toHapticSettings(),
+        callbacks = hapticCallbacks,
+        sectionBorder = sectionBorder
+    )
 
     // Features section (Tasks & Assistant / Quick Add toggles)
     SettingsSectionLabel("Features")

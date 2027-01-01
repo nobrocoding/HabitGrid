@@ -74,6 +74,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -83,7 +84,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.fragment.app.FragmentActivity
 import com.example.R
 import com.example.data.local.HabitExceptionEntity
 import com.example.data.local.HabitWithLogs
@@ -93,8 +93,10 @@ import com.example.data.local.UserPreferences
 import com.example.domain.PlanAndTasksDomain
 import com.example.domain.StreakCalculator
 import com.example.security.AppLockManager
+import com.example.security.AuthAvailability
 import com.example.security.VaultPinHasher
 import com.example.security.VaultUnlockMethod
+import com.example.security.findFragmentActivity
 import com.example.ui.components.IconRegistry
 import com.example.ui.theme.LocalHighContrast
 import kotlinx.coroutines.delay
@@ -133,7 +135,8 @@ fun PrivateVaultScreen(
     onCreateHiddenTask: () -> Unit
 ) {
     val context = LocalContext.current
-    val activity = context as? FragmentActivity
+    val activity = remember(context) { context.findFragmentActivity() }
+    val windowInfo = LocalWindowInfo.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
@@ -145,26 +148,57 @@ fun PrivateVaultScreen(
             VaultUnlockMethod.BIOMETRIC
         } else m
     }
+    val deviceAuthAvailability = remember(context, windowInfo.isWindowFocused) {
+        AppLockManager.checkAvailability(context)
+    }
 
     var selectedTab by remember { mutableStateOf(VaultTab.HABITS) }
     var showSecuritySheet by remember { mutableStateOf(false) }
+    var securitySheetInitialStep by remember { mutableIntStateOf(0) }
 
-    // Trigger biometric prompt automatically when locked with BIOMETRIC mode
+    // Trigger biometric prompt only once the Activity window actually has focus
     var biometricError by remember { mutableStateOf<String?>(null) }
     var didAutoPrompt by remember { mutableStateOf(false) }
-    LaunchedEffect(isUnlocked, unlockMethod) {
-        if (!isUnlocked && unlockMethod == VaultUnlockMethod.BIOMETRIC && !didAutoPrompt && activity != null) {
+
+    fun launchVaultBiometric(deviceCredentialOnly: Boolean = false) {
+        biometricError = null
+        val availability = AppLockManager.checkAvailability(context)
+        if (availability !is AuthAvailability.Available) {
+            biometricError = "No phone screen lock is set. Set up a Custom In-App PIN for Private Vault below, or add a screen lock in Android Settings."
+            return
+        }
+        val hostActivity = activity ?: context.findFragmentActivity()
+        if (hostActivity == null) {
+            biometricError = "Unable to launch phone authentication. Please reopen Private Vault and try again."
+            return
+        }
+        AppLockManager.authenticate(
+            activity = hostActivity,
+            title = "Unlock Private Vault",
+            subtitle = if (deviceCredentialOnly) {
+                "Enter your phone PIN, pattern, or password"
+            } else {
+                "Confirm your identity to access hidden items"
+            },
+            deviceCredentialOnly = deviceCredentialOnly,
+            onSuccess = {
+                biometricError = null
+                onUnlockSuccess()
+            },
+            onError = { err -> biometricError = err }
+        )
+    }
+
+    LaunchedEffect(isUnlocked, unlockMethod, windowInfo.isWindowFocused) {
+        if (!isUnlocked &&
+            unlockMethod == VaultUnlockMethod.BIOMETRIC &&
+            windowInfo.isWindowFocused &&
+            !didAutoPrompt &&
+            deviceAuthAvailability is AuthAvailability.Available
+        ) {
             didAutoPrompt = true
-            AppLockManager.authenticate(
-                activity = activity,
-                title = "Unlock Private Vault",
-                subtitle = "Confirm your identity to access hidden items",
-                onSuccess = {
-                    biometricError = null
-                    onUnlockSuccess()
-                },
-                onError = { err -> biometricError = err }
-            )
+            delay(120L)
+            launchVaultBiometric(deviceCredentialOnly = false)
         }
     }
 
@@ -193,7 +227,10 @@ fun PrivateVaultScreen(
                 actions = {
                     if (isUnlocked) {
                         IconButton(
-                            onClick = { showSecuritySheet = true },
+                            onClick = {
+                                securitySheetInitialStep = 0
+                                showSecuritySheet = true
+                            },
                             modifier = Modifier.testTag("vault_security_settings_button")
                         ) {
                             Icon(
@@ -280,37 +317,61 @@ fun PrivateVaultScreen(
                                 textAlign = TextAlign.Center
                             )
                             Text(
-                                text = biometricError ?: "Use your fingerprint or device lock to continue.",
+                                text = when {
+                                    biometricError != null -> biometricError!!
+                                    deviceAuthAvailability !is AuthAvailability.Available ->
+                                        "Private Vault works independently of App Lock. Set a Custom In-App PIN below or add a phone screen lock."
+                                    else -> "Use your phone fingerprint or device PIN to continue. Works independently of App Lock."
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = if (biometricError != null) scheme.error else scheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
                             )
-                            Button(
-                                onClick = {
-                                    if (activity != null) {
-                                        AppLockManager.authenticate(
-                                            activity = activity,
-                                            title = "Unlock Private Vault",
-                                            subtitle = "Confirm your identity to access hidden items",
-                                            onSuccess = {
-                                                biometricError = null
-                                                onUnlockSuccess()
-                                            },
-                                            onError = { err -> biometricError = err }
-                                        )
-                                    } else {
-                                        onUnlockSuccess()
-                                    }
-                                },
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(50.dp)
-                                    .testTag("vault_biometric_unlock_button")
-                            ) {
-                                Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(20.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Unlock", fontWeight = FontWeight.Bold)
+                            if (deviceAuthAvailability is AuthAvailability.Available) {
+                                Button(
+                                    onClick = { launchVaultBiometric(deviceCredentialOnly = false) },
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp)
+                                        .testTag("vault_biometric_unlock_button")
+                                ) {
+                                    Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(if (biometricError != null) "Try Again" else "Unlock", fontWeight = FontWeight.Bold)
+                                }
+                                OutlinedButton(
+                                    onClick = { launchVaultBiometric(deviceCredentialOnly = true) },
+                                    shape = CircleShape,
+                                    border = BorderStroke(
+                                        width = if (highContrast) 1.5.dp else 1.dp,
+                                        color = if (highContrast) scheme.outline else scheme.outlineVariant
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("vault_use_device_pin_button")
+                                ) {
+                                    Icon(Icons.Rounded.Pin, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Use Device PIN", fontWeight = FontWeight.Bold)
+                                }
+                            } else {
+                                Button(
+                                    onClick = {
+                                        securitySheetInitialStep = 1
+                                        showSecuritySheet = true
+                                    },
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp)
+                                        .testTag("vault_setup_custom_pin_button")
+                                ) {
+                                    Icon(Icons.Rounded.Pin, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Set Up Custom In-App PIN", fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
@@ -567,19 +628,29 @@ fun PrivateVaultScreen(
         VaultSecuritySettingsSheet(
             currentMethod = unlockMethod,
             hasCustomPin = preferences.vaultHasCustomPin,
-            onDismiss = { showSecuritySheet = false },
+            initialStep = securitySheetInitialStep,
+            onDismiss = {
+                showSecuritySheet = false
+                securitySheetInitialStep = 0
+            },
             onSelectBiometric = {
                 onSetUnlockMethod(VaultUnlockMethod.BIOMETRIC.name)
                 showSecuritySheet = false
+                securitySheetInitialStep = 0
             },
             onRemovePin = {
                 onRemoveCustomPin()
                 showSecuritySheet = false
+                securitySheetInitialStep = 0
             },
             onSaveNewPin = { pin ->
                 scope.launch {
                     val saved = onSaveCustomPin(pin)
-                    if (saved) showSecuritySheet = false
+                    if (saved) {
+                        showSecuritySheet = false
+                        securitySheetInitialStep = 0
+                        onUnlockSuccess()
+                    }
                 }
             }
         )
@@ -802,6 +873,7 @@ private fun VaultPinKeypad(
 private fun VaultSecuritySettingsSheet(
     currentMethod: VaultUnlockMethod,
     hasCustomPin: Boolean,
+    initialStep: Int = 0,
     onDismiss: () -> Unit,
     onSelectBiometric: () -> Unit,
     onRemovePin: () -> Unit,
@@ -809,7 +881,7 @@ private fun VaultSecuritySettingsSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scheme = MaterialTheme.colorScheme
-    var settingPinStep by remember { mutableIntStateOf(0) } // 0 = menu, 1 = enter, 2 = confirm
+    var settingPinStep by remember(initialStep) { mutableIntStateOf(initialStep) } // 0 = menu, 1 = enter, 2 = confirm
     var firstPin by remember { mutableStateOf("") }
     var targetLength by remember { mutableIntStateOf(4) }
 

@@ -31,8 +31,13 @@ import java.time.ZoneId
 
 object StreakExpiryNotifications {
     const val CHANNEL_ID = "streak_expiry_warnings"
+    const val PREVIEW_CHANNEL_ID = "habitgrid_alert_previews"
     const val EXTRA_HABIT_ID = "extra_habit_id"
     const val EXTRA_HABIT_NAME = "extra_habit_name"
+
+    const val PREVIEW_EXPIRY_NOTIFICATION_ID = 90_001
+    const val PREVIEW_HABIT_NOTIFICATION_ID = 90_002
+    const val PREVIEW_TASK_NOTIFICATION_ID = 90_003
 
     fun hasNotificationPermission(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -59,6 +64,64 @@ object StreakExpiryNotifications {
             }
             manager.createNotificationChannel(channel)
         }
+    }
+
+    fun ensurePreviewChannel(context: Context) {
+        runCatching {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            if (manager.getNotificationChannel(PREVIEW_CHANNEL_ID) != null) return
+            val channel = NotificationChannel(
+                PREVIEW_CHANNEL_ID,
+                "Alert Previews",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Safe live previews triggered from Settings."
+                lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+            }
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    /**
+     * Posts a safe preview notification with a dedicated positive ID and clear [PREVIEW] label.
+     * Never links to or modifies any real habit, streak, or task.
+     */
+    fun postPreviewNotification(
+        context: Context,
+        notificationId: Int,
+        title: String,
+        body: String
+    ): Boolean {
+        if (!hasNotificationPermission(context)) return false
+        ensurePreviewChannel(context)
+        val safeId = notificationId.coerceAtLeast(90_000)
+
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val contentIntent = PendingIntent.getActivity(
+            context,
+            safeId,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, PREVIEW_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setContentTitle("[PREVIEW] $title")
+            .setContentText(body)
+            .setSubText("Preview")
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setAutoCancel(true)
+            .setContentIntent(contentIntent)
+            .build()
+
+        return runCatching {
+            NotificationManagerCompat.from(context).notify(safeId, notification)
+            true
+        }.getOrDefault(false)
     }
 
     /**

@@ -1,8 +1,20 @@
 <resources>
     <string name="app_name">HabitGrid</string>
-    <string name="widget_description">Customizable per-habit heatmap, streak badge, frosted style, and quick-log button.</string>
-    <string name="widget_config_title">Customize Habit Widget</string>
+    <string name="widget_description">Bold Material 3 Expressive habit &amp; task widgets matching your active theme.</string>
+    <string name="widget_config_title">Customize Widget</string>
     <string name="widget_empty_state">Tap to pick a habit</string>
+    <string name="widget_habit_focus_label">Habit Focus</string>
+    <string name="widget_habit_focus_desc">Bold tonal 2×2 habit card with giant streak numeral and 1-tap check-in button.</string>
+    <string name="widget_today_progress_label">Today Progress</string>
+    <string name="widget_today_progress_desc">Deep tonal 2×2 card with today\'s percentage, thick pill bar &amp; Revive Coins.</string>
+    <string name="widget_contribution_heatmap_label">Contribution Heatmap</string>
+    <string name="widget_contribution_heatmap_desc">Spacious 4×2 14×4 grid for All Habits or one chosen habit (Last 8 weeks).</string>
+    <string name="widget_today_habits_stack_label">Today\'s Habits</string>
+    <string name="widget_today_habits_stack_desc">Bold tonal pill rows for today\'s habits with 1-tap completion circles.</string>
+    <string name="widget_today_tasks_stack_label">Today\'s Tasks</string>
+    <string name="widget_today_tasks_stack_desc">Bold tonal pill rows for today\'s tasks with 1-tap check-off &amp; quick add.</string>
+    <string name="widget_single_habit_github_label">Single-Habit Heatmap</string>
+    <string name="widget_single_habit_github_desc">Tinted 4×2–4×3 GitHub-style contribution grid for one habit with streak &amp; 1-tap log.</string>
     <string name="action_new_habit">New Habit</string>
     <string name="action_settings">Settings</string>
     <string name="action_back">Back</string>

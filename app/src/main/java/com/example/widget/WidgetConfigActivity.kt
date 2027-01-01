@@ -10,7 +10,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,21 +26,13 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.BlurOn
+import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.LocalFireDepartment
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Title
-import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -54,7 +45,6 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -68,27 +58,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.HabitWithLogs
-import com.example.data.local.SeedPalette
-import com.example.data.local.ThemeMode
-import com.example.data.local.TrackingType
+import com.example.data.local.TaskEntity
 import com.example.data.local.UserPreferences
 import com.example.di.AppContainer
-import com.example.domain.StreakCalculator
 import com.example.ui.components.IconRegistry
 import com.example.ui.theme.HabitGridTheme
-import com.example.ui.theme.HabitPalettes
 import com.example.ui.theme.LocalHighContrast
-import com.example.ui.theme.LocalIsDarkTheme
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
@@ -111,38 +94,97 @@ class WidgetConfigActivity : ComponentActivity() {
         }
 
         val container = AppContainer.get(this)
+        val widgetKind = WidgetRefreshHelper.widgetKindFor(this, appWidgetId)
+        val defaultStackVariant = if (widgetKind == WidgetKind.TODAY_TASKS_STACK) {
+            TodayStackVariant.TASKS
+        } else {
+            TodayStackVariant.HABITS
+        }
 
         setContent {
             val prefs by container.preferencesRepository.preferencesFlow
                 .collectAsStateWithLifecycle(initialValue = UserPreferences())
 
             var habitsWithLogs by remember { mutableStateOf<List<HabitWithLogs>>(emptyList()) }
+            var todayTasks by remember { mutableStateOf<List<TaskEntity>>(emptyList()) }
+            var progressSummary by remember { mutableStateOf(TodayProgressSummary(0, 0, 0, 0)) }
+            var heatmapData by remember {
+                mutableStateOf(
+                    ExpressiveHeatmapData(
+                        title = "All Habits",
+                        subtitle = "Last 8 weeks",
+                        activeDaysLast31 = 0,
+                        totalDaysWindow = 31,
+                        accentArgb = null,
+                        intensityByIndex = IntArray(56)
+                    )
+                )
+            }
             var loaded by remember { mutableStateOf(false) }
             var isEditingExisting by remember { mutableStateOf(false) }
             var config by remember { mutableStateOf(WidgetConfig(habitId = -1L)) }
-            var previewSize by remember { mutableStateOf(WidgetPreviewSize.WIDE) }
+            var previewCompactFiveRow by remember { mutableStateOf(false) }
             val scope = rememberCoroutineScope()
             val today = remember { LocalDate.now() }
 
             LaunchedEffect(Unit) {
-                container.habitRepository.seedInitialDataIfNeeded()
-                val activeHabits = container.habitRepository.getAllHabits()
-                    .filter { !it.isArchived && !it.isHidden }
-                    .mapNotNull { container.habitRepository.getHabitWithLogs(it.id) }
-                habitsWithLogs = activeHabits
+                runCatching {
+                    container.habitRepository.seedInitialDataIfNeeded()
+                    val dao = container.database.habitDao()
+                    val activeHabits = WidgetDataLoader.loadVisibleActiveHabitsWithLogs(dao)
+                    habitsWithLogs = activeHabits
+                    todayTasks = WidgetDataLoader.loadTodayDueTasks(dao, today)
+                    progressSummary = WidgetDataLoader.loadTodayProgressSummary(dao, prefs, today)
 
-                val existing = container.preferencesRepository.getWidgetConfig(appWidgetId)
-                isEditingExisting = existing != null
-                val validExistingHabitId = existing?.habitId?.takeIf { id ->
-                    activeHabits.any { it.habit.id == id }
-                }
-                val initialHabitId = validExistingHabitId ?: activeHabits.firstOrNull()?.habit?.id ?: -1L
-                config = if (existing != null) {
-                    existing.copy(habitId = initialHabitId)
-                } else {
-                    WidgetConfig(habitId = initialHabitId)
+                    val existing = container.preferencesRepository.getWidgetConfig(appWidgetId)
+                    isEditingExisting = existing != null
+                    val validExistingHabitId = existing?.habitId?.takeIf { id ->
+                        activeHabits.any { it.habit.id == id }
+                    }
+                    val validTargetId = existing?.targetHabitId?.takeIf { id ->
+                        activeHabits.any { it.habit.id == id }
+                    }
+                    val initialHabitId = validExistingHabitId ?: activeHabits.firstOrNull()?.habit?.id ?: -1L
+                    config = if (existing != null) {
+                        existing.copy(
+                            habitId = initialHabitId,
+                            targetHabitId = if (widgetKind == WidgetKind.CONTRIBUTION_HEATMAP) {
+                                validTargetId
+                            } else {
+                                initialHabitId.takeIf { it > 0L }
+                            },
+                            backgroundStyle = existing.effectiveBackgroundStyle
+                        )
+                    } else {
+                        WidgetConfig(
+                            habitId = initialHabitId,
+                            targetHabitId = if (widgetKind == WidgetKind.CONTRIBUTION_HEATMAP) {
+                                null
+                            } else {
+                                initialHabitId.takeIf { it > 0L }
+                            },
+                            stackVariant = if (widgetKind.supportsStackVariant) defaultStackVariant else null
+                        )
+                    }
+                    if (widgetKind == WidgetKind.CONTRIBUTION_HEATMAP) {
+                        heatmapData = WidgetDataLoader.loadExpressiveHeatmapData(
+                            dao = dao,
+                            targetHabitId = config.resolvedHeatmapHabitId(),
+                            today = today
+                        )
+                    }
                 }
                 loaded = true
+            }
+
+            LaunchedEffect(config.targetHabitId, loaded) {
+                if (loaded && widgetKind == WidgetKind.CONTRIBUTION_HEATMAP) {
+                    heatmapData = WidgetDataLoader.loadExpressiveHeatmapData(
+                        dao = container.database.habitDao(),
+                        targetHabitId = config.resolvedHeatmapHabitId(),
+                        today = today
+                    )
+                }
             }
 
             HabitGridTheme(
@@ -151,19 +193,15 @@ class WidgetConfigActivity : ComponentActivity() {
                 seedPalette = prefs.seedPalette,
                 highContrast = prefs.highContrastEnabled
             ) {
-                val systemDark = isSystemInDarkTheme()
-                val isDark = LocalIsDarkTheme.current
-                val highContrast = LocalHighContrast.current
-                val view = LocalView.current
                 val context = LocalContext.current
-                val activeScheme = MaterialTheme.colorScheme
+                val view = LocalView.current
+                val highContrast = LocalHighContrast.current
 
-                val resolvedWidgetColors = remember(activeScheme, isDark, highContrast, config.backgroundStyle, systemDark) {
-                    WidgetThemeResolver.fromColorScheme(
-                        scheme = activeScheme,
-                        isDark = isDark,
-                        highContrast = highContrast,
-                        backgroundStyle = config.backgroundStyle
+                val resolvedWidgetColors = remember(prefs, config.backgroundStyle) {
+                    WidgetThemeResolver.resolve(
+                        context = context,
+                        preferences = prefs,
+                        backgroundStyle = config.effectiveBackgroundStyle
                     )
                 }
 
@@ -171,510 +209,365 @@ class WidgetConfigActivity : ComponentActivity() {
                     habitsWithLogs.firstOrNull { it.habit.id == config.habitId }
                 }
 
+                val canSave = when (widgetKind) {
+                    WidgetKind.HABIT_FOCUS,
+                    WidgetKind.SINGLE_HABIT_GITHUB_HEATMAP -> habitsWithLogs.isNotEmpty() && config.habitId > 0L
+                    WidgetKind.TODAY_PROGRESS,
+                    WidgetKind.CONTRIBUTION_HEATMAP,
+                    WidgetKind.TODAY_HABITS_STACK,
+                    WidgetKind.TODAY_TASKS_STACK -> true
+                }
+
                 Scaffold(
+                    containerColor = MaterialTheme.colorScheme.background,
                     contentWindowInsets = WindowInsets.safeDrawing,
-                    containerColor = MaterialTheme.colorScheme.surface,
                     topBar = {
                         CenterAlignedTopAppBar(
                             title = {
-                                Text(
-                                    text = if (isEditingExisting) "Customize Widget" else "Add Habit Widget",
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = widgetKind.displayTitle,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = widgetKind.defaultSizeLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             },
                             navigationIcon = {
                                 IconButton(
                                     onClick = { finish() },
-                                    modifier = Modifier.testTag("widget_config_close")
+                                    modifier = Modifier.testTag("widget_config_cancel")
                                 ) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Cancel")
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Cancel"
+                                    )
                                 }
                             },
                             colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                                containerColor = MaterialTheme.colorScheme.surface
+                                containerColor = MaterialTheme.colorScheme.background
                             )
                         )
                     },
                     bottomBar = {
-                        if (habitsWithLogs.isNotEmpty()) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                tonalElevation = 2.dp,
-                                border = if (highContrast) {
-                                    BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                                } else null
+                        Surface(
+                            color = MaterialTheme.colorScheme.background,
+                            tonalElevation = 2.dp
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 20.dp, vertical = 14.dp)
                             ) {
-                                Row(
+                                Button(
+                                    onClick = {
+                                        if (!canSave) return@Button
+                                        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                                        scope.launch {
+                                            runCatching {
+                                                container.preferencesRepository.setWidgetConfig(
+                                                    appWidgetId,
+                                                    config.copy(backgroundStyle = config.effectiveBackgroundStyle)
+                                                )
+                                                WidgetRefreshHelper.updateWidgetById(context, appWidgetId)
+                                            }
+                                            setResult(
+                                                RESULT_OK,
+                                                Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+                                            )
+                                            finish()
+                                        }
+                                    },
+                                    enabled = canSave && loaded,
+                                    shape = RoundedCornerShape(18.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .navigationBarsPadding()
-                                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .height(54.dp)
+                                        .testTag("widget_config_save")
                                 ) {
-                                    Button(
-                                        onClick = {
-                                            if (config.habitId <= 0L) return@Button
-                                            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                                            scope.launch {
-                                                container.preferencesRepository.setWidgetConfig(appWidgetId, config)
-                                                val manager = GlanceAppWidgetManager(context)
-                                                runCatching {
-                                                    val glanceId = manager.getGlanceIdBy(appWidgetId)
-                                                    HabitHeatmapWidget().update(context, glanceId)
-                                                }
-                                                WidgetMidnightScheduler.scheduleNextMidnight(context)
-                                                val resultValue = Intent().apply {
-                                                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
-                                                }
-                                                setResult(RESULT_OK, resultValue)
-                                                finish()
-                                            }
-                                        },
-                                        enabled = config.habitId > 0L,
-                                        shape = RoundedCornerShape(18.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(52.dp)
-                                            .testTag("widget_config_save")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Widgets,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = if (isEditingExisting) "Save Widget" else "Place Widget",
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                                        )
-                                    }
+                                    Text(
+                                        text = if (isEditingExisting) "Save Changes" else "Add Widget",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
                                 }
                             }
                         }
                     }
                 ) { innerPadding ->
-                    if (loaded && habitsWithLogs.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(innerPadding)
-                                .padding(32.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    modifier = Modifier.size(56.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Widgets,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        item {
+                            WidgetLivePreviewStage(
+                                widgetKind = widgetKind,
+                                colors = resolvedWidgetColors,
+                                config = config,
+                                selectedHabitWithLogs = selectedHabitWithLogs,
+                                allHabitsWithLogs = habitsWithLogs,
+                                todayTasks = todayTasks,
+                                progressSummary = progressSummary,
+                                heatmapData = heatmapData,
+                                tasksFeatureEnabled = prefs.tasksFeatureEnabled,
+                                today = today,
+                                weekStartDay = prefs.weekStartDay.dayOfWeek,
+                                previewCompactFiveRow = previewCompactFiveRow
+                            )
+                        }
+
+                        // Grid size preview toggle for the resizable Single-Habit GitHub Heatmap widget
+                        if (widgetKind == WidgetKind.SINGLE_HABIT_GITHUB_HEATMAP) {
+                            item {
+                                ConfigSectionCard(title = "Preview Size") {
+                                    SingleChoiceSegmentedButtonRow(
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        SegmentedButton(
+                                            selected = previewCompactFiveRow,
+                                            onClick = {
+                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                previewCompactFiveRow = true
+                                            },
+                                            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                                            modifier = Modifier.testTag("widget_preview_compact_4x2")
+                                        ) {
+                                            Text("Compact 4×2", maxLines = 1)
+                                        }
+                                        SegmentedButton(
+                                            selected = !previewCompactFiveRow,
+                                            onClick = {
+                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                previewCompactFiveRow = false
+                                            },
+                                            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                                            modifier = Modifier.testTag("widget_preview_full_4x3")
+                                        ) {
+                                            Text("Full 4×3", maxLines = 1)
+                                        }
+                                    }
+                                    Text(
+                                        text = "Resize the widget on your home screen anytime to switch between 5-row compact and full 7-row views.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
+                        // Today Stack variant switcher (Habits / Tasks)
+                        if (widgetKind.supportsStackVariant) {
+                            item {
+                                val currentVariant = config.resolvedStackVariant(defaultStackVariant)
+                                ConfigSectionCard(title = "Show on Widget") {
+                                    SingleChoiceSegmentedButtonRow(
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        TodayStackVariant.entries.forEachIndexed { index, variant ->
+                                            SegmentedButton(
+                                                selected = currentVariant == variant,
+                                                onClick = {
+                                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                    config = config.copy(stackVariant = variant)
+                                                },
+                                                shape = SegmentedButtonDefaults.itemShape(
+                                                    index = index,
+                                                    count = TodayStackVariant.entries.size
+                                                ),
+                                                modifier = Modifier.testTag("widget_variant_${variant.name.lowercase()}")
+                                            ) {
+                                                Text(
+                                                    text = variant.label,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (currentVariant == TodayStackVariant.TASKS && !prefs.tasksFeatureEnabled) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Text(
+                                            text = "Tasks is turned off in Settings. This widget will show a shortcut to re-enable it.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
+                            }
+                        }
+
+                        // Theme Style selector (Match App Theme / Light / Dark / Translucent)
+                        item {
+                            val styles = WidgetBackgroundStyle.selectableEntries
+                            ConfigSectionCard(title = "Theme Style") {
+                                SingleChoiceSegmentedButtonRow(
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    styles.forEachIndexed { index, style ->
+                                        SegmentedButton(
+                                            selected = config.effectiveBackgroundStyle == style,
+                                            onClick = {
+                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                config = config.copy(backgroundStyle = style)
+                                            },
+                                            shape = SegmentedButtonDefaults.itemShape(
+                                                index = index,
+                                                count = styles.size
+                                            ),
+                                            modifier = Modifier.testTag("widget_style_${style.name.lowercase()}")
+                                        ) {
+                                            Text(
+                                                text = if (style == WidgetBackgroundStyle.MATCH_APP_THEME) "App" else style.label,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
                                 Text(
-                                    text = "No Active Habits",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "Create an active habit in HabitGrid first, then add this widget to track it.",
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    text = "Automatically follows your active HabitGrid palette and high-contrast mode.",
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
-                    } else {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(innerPadding)
-                        ) {
-                            // Pinned live widget preview at the top
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 8.dp)
-                            ) {
-                                WidgetLivePreviewStage(
-                                    habitWithLogs = selectedHabitWithLogs,
-                                    config = config,
-                                    colors = resolvedWidgetColors,
-                                    previewSize = previewSize,
-                                    onPreviewSizeChange = {
-                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                        previewSize = it
-                                    },
-                                    weekStartDay = prefs.weekStartDay.dayOfWeek,
-                                    today = today
-                                )
-                            }
 
-                            LazyColumn(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(16.dp)
-                            ) {
-                                // 1. Layout Preset Picker
-                                item {
-                                    ConfigSectionCard(title = "Layout Preset") {
-                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                PresetCard(
-                                                    preset = WidgetPreset.GRID_ONLY,
-                                                    selected = config.preset == WidgetPreset.GRID_ONLY,
-                                                    icon = Icons.Rounded.GridView,
-                                                    onClick = {
-                                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                                        config = config.applyPreset(WidgetPreset.GRID_ONLY)
-                                                    },
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                                PresetCard(
-                                                    preset = WidgetPreset.GRID_NAME,
-                                                    selected = config.preset == WidgetPreset.GRID_NAME,
-                                                    icon = Icons.Rounded.Title,
-                                                    onClick = {
-                                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                                        config = config.applyPreset(WidgetPreset.GRID_NAME)
-                                                    },
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                            }
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                PresetCard(
-                                                    preset = WidgetPreset.GRID_STREAK,
-                                                    selected = config.preset == WidgetPreset.GRID_STREAK,
-                                                    icon = Icons.Rounded.LocalFireDepartment,
-                                                    onClick = {
-                                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                                        config = config.applyPreset(WidgetPreset.GRID_STREAK)
-                                                    },
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                                PresetCard(
-                                                    preset = WidgetPreset.FULL_CARD,
-                                                    selected = config.preset == WidgetPreset.FULL_CARD,
-                                                    icon = Icons.Rounded.Apps,
-                                                    onClick = {
-                                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                                        config = config.applyPreset(WidgetPreset.FULL_CARD)
-                                                    },
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                            }
-                                        }
+                        // Habit picker (Habit Focus requires 1 habit; Contribution Heatmap allows All Habits)
+                        if (widgetKind.supportsHabitPicker) {
+                            item {
+                                ConfigSectionCard(
+                                    title = if (widgetKind.supportsAllHabitsOption) {
+                                        "Heatmap Source"
+                                    } else {
+                                        "Choose Habit"
                                     }
-                                }
-
-                                // 2. Select Habit
-                                item {
-                                    ConfigSectionCard(title = "Select Habit") {
-                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            habitsWithLogs.forEach { hwl ->
-                                                val habit = hwl.habit
-                                                val logsMap = remember(hwl.logs) {
-                                                    StreakCalculator.logEntitiesByEpochDay(hwl.logs)
+                                ) {
+                                    if (widgetKind.supportsAllHabitsOption) {
+                                        val isAllSelected = config.resolvedHeatmapHabitId() == null
+                                        HabitPickerOptionRow(
+                                            label = "All Habits",
+                                            subtitle = "Combined daily consistency",
+                                            icon = {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(36.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.primaryContainer),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.AllInclusive,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
                                                 }
-                                                val streak = remember(habit, logsMap, today) {
-                                                    StreakCalculator.calculateCurrentStreakFromLogs(habit, logsMap, today)
-                                                }
-                                                HabitPickerRow(
-                                                    habitWithLogs = hwl,
-                                                    streak = streak,
-                                                    selected = habit.id == config.habitId,
-                                                    highContrast = highContrast,
-                                                    isDark = isDark,
-                                                    onClick = {
-                                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                                        config = config.copy(habitId = habit.id)
-                                                    }
+                                            },
+                                            selected = isAllSelected,
+                                            onClick = {
+                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                config = config.copy(targetHabitId = null)
+                                            },
+                                            modifier = Modifier.testTag("widget_pick_all_habits")
+                                        )
+                                        if (habitsWithLogs.isNotEmpty()) {
+                                            HorizontalDivider(
+                                                color = MaterialTheme.colorScheme.outlineVariant.copy(
+                                                    alpha = if (highContrast) 1f else 0.45f
                                                 )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // 3. Visible Element Toggles
-                                item {
-                                    ConfigSectionCard(title = "Visible Elements") {
-                                        Column {
-                                            ConfigToggleRow(
-                                                title = "Habit Name",
-                                                subtitle = "Show the title at the top of the card",
-                                                checked = config.showName,
-                                                tag = "widget_toggle_name",
-                                                onCheckedChange = {
-                                                    config = config.copy(showName = it).withSyncedPreset()
-                                                }
-                                            )
-                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                                            ConfigToggleRow(
-                                                title = "Habit Icon",
-                                                subtitle = "Show the tinted circular icon badge",
-                                                checked = config.showIcon,
-                                                tag = "widget_toggle_icon",
-                                                onCheckedChange = {
-                                                    config = config.copy(showIcon = it).withSyncedPreset()
-                                                }
-                                            )
-                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                                            ConfigToggleRow(
-                                                title = "Current Streak",
-                                                subtitle = "Display the flame badge (e.g. 13d)",
-                                                checked = config.showStreak,
-                                                tag = "widget_toggle_streak",
-                                                onCheckedChange = {
-                                                    config = config.copy(showStreak = it).withSyncedPreset()
-                                                }
-                                            )
-                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                                            ConfigToggleRow(
-                                                title = "Quick-Log Button",
-                                                subtitle = "Complete or increment today from home screen",
-                                                checked = config.showQuickLog,
-                                                tag = "widget_toggle_quick_log",
-                                                onCheckedChange = {
-                                                    config = config.copy(showQuickLog = it).withSyncedPreset()
-                                                }
-                                            )
-                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                                            ConfigToggleRow(
-                                                title = "Today Outline",
-                                                subtitle = "Highlight today's tile with a crisp ring",
-                                                checked = config.showTodayOutline,
-                                                tag = "widget_toggle_today_outline",
-                                                onCheckedChange = {
-                                                    config = config.copy(showTodayOutline = it)
-                                                }
                                             )
                                         }
                                     }
-                                }
 
-                                // 4. Grid Range / Density
-                                item {
-                                    ConfigSectionCard(title = "Grid Range & Density") {
-                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                                WidgetGridRange.entries.forEachIndexed { index, range ->
-                                                    SegmentedButton(
-                                                        selected = config.gridRange == range,
-                                                        onClick = {
-                                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                                            config = config.copy(gridRange = range)
-                                                        },
-                                                        shape = SegmentedButtonDefaults.itemShape(
-                                                            index = index,
-                                                            count = WidgetGridRange.entries.size
-                                                        ),
-                                                        modifier = Modifier.testTag("widget_range_${range.name.lowercase()}")
-                                                    ) {
-                                                        Text(range.label)
-                                                    }
-                                                }
-                                            }
+                                    if (habitsWithLogs.isEmpty()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.GridView,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
                                             Text(
-                                                text = if (config.gridRange == WidgetGridRange.AUTO) {
-                                                    "Auto-fits evenly rounded square tiles as you resize the widget."
-                                                } else {
-                                                    "Always shows the last ${config.gridRange.weekCount} weeks scaled to fit."
-                                                },
-                                                style = MaterialTheme.typography.bodySmall,
+                                                text = "Create an active habit in HabitGrid first.",
+                                                style = MaterialTheme.typography.bodyMedium,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                    }
-                                }
-
-                                // 5. Appearance & Background (synced with active app theme)
-                                item {
-                                    ConfigSectionCard(title = "Appearance & Background") {
-                                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.BlurOn,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                                Text(
-                                                    text = "Card Style",
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
+                                    } else {
+                                        habitsWithLogs.forEachIndexed { idx, hwl ->
+                                            val habit = hwl.habit
+                                            val selected = if (widgetKind.supportsAllHabitsOption) {
+                                                config.resolvedHeatmapHabitId() == habit.id
+                                            } else {
+                                                config.habitId == habit.id
                                             }
-
-                                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                                WidgetBackgroundStyle.entries.forEachIndexed { index, style ->
-                                                    SegmentedButton(
-                                                        selected = config.backgroundStyle == style,
-                                                        onClick = {
-                                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                                            config = config.copy(backgroundStyle = style)
-                                                        },
-                                                        shape = SegmentedButtonDefaults.itemShape(
-                                                            index = index,
-                                                            count = WidgetBackgroundStyle.entries.size
-                                                        ),
-                                                        modifier = Modifier.testTag("widget_bg_${style.name.lowercase()}")
-                                                    ) {
-                                                        Text(style.label)
-                                                    }
-                                                }
-                                            }
-
-                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Palette,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                                Text(
-                                                    text = "App Theme (${prefs.seedPalette.label} · ${prefs.themeMode.label})",
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
-                                            }
-
-                                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                                ThemeMode.entries.forEachIndexed { index, mode ->
-                                                    SegmentedButton(
-                                                        selected = prefs.themeMode == mode,
-                                                        onClick = {
-                                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                                            scope.launch { container.preferencesRepository.setThemeMode(mode) }
-                                                        },
-                                                        shape = SegmentedButtonDefaults.itemShape(index, ThemeMode.entries.size),
-                                                        modifier = Modifier.testTag("widget_theme_mode_${mode.name.lowercase()}")
-                                                    ) {
-                                                        Text(mode.label)
-                                                    }
-                                                }
-                                            }
-
-                                            LazyRow(
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                                contentPadding = PaddingValues(vertical = 2.dp)
-                                            ) {
-                                                items(SeedPalette.entries) { palette ->
-                                                    val swatch = HabitPalettes.seedSwatch(palette)
-                                                    val selected = prefs.seedPalette == palette
+                                            val accent = Color(habit.colorArgb)
+                                            HabitPickerOptionRow(
+                                                label = habit.name,
+                                                subtitle = habit.trackingType.name.lowercase()
+                                                    .replaceFirstChar { it.uppercase() },
+                                                icon = {
                                                     Box(
                                                         modifier = Modifier
-                                                            .size(48.dp)
+                                                            .size(36.dp)
                                                             .clip(CircleShape)
-                                                            .background(swatch.copy(alpha = if (selected) 0.18f else 0.08f))
-                                                            .clickable {
-                                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                                                scope.launch {
-                                                                    container.preferencesRepository.setSeedPalette(palette)
-                                                                }
-                                                            }
-                                                            .testTag("widget_palette_${palette.key}"),
+                                                            .background(accent.copy(alpha = 0.16f)),
                                                         contentAlignment = Alignment.Center
                                                     ) {
-                                                        Surface(
-                                                            shape = CircleShape,
-                                                            color = swatch,
-                                                            border = if (selected) {
-                                                                BorderStroke(2.5.dp, MaterialTheme.colorScheme.onSurface)
-                                                            } else null,
-                                                            modifier = Modifier.size(32.dp)
-                                                        ) {
-                                                            if (selected) {
-                                                                Box(contentAlignment = Alignment.Center) {
-                                                                    Icon(
-                                                                        imageVector = Icons.Rounded.Check,
-                                                                        contentDescription = palette.label,
-                                                                        tint = Color.White,
-                                                                        modifier = Modifier.size(16.dp)
-                                                                    )
-                                                                }
-                                                            }
-                                                        }
+                                                        Icon(
+                                                            imageVector = IconRegistry.iconFor(habit.iconKey),
+                                                            contentDescription = null,
+                                                            tint = accent,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
                                                     }
-                                                }
-                                            }
-
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(14.dp))
-                                                    .clickable {
-                                                        scope.launch {
-                                                            container.preferencesRepository.setHighContrastEnabled(!prefs.highContrastEnabled)
-                                                        }
+                                                },
+                                                selected = selected,
+                                                onClick = {
+                                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                    config = if (widgetKind.supportsAllHabitsOption) {
+                                                        config.copy(targetHabitId = habit.id)
+                                                    } else {
+                                                        config.copy(habitId = habit.id, targetHabitId = habit.id)
                                                     }
-                                                    .padding(vertical = 4.dp),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                                    modifier = Modifier.weight(1f)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Contrast,
-                                                        contentDescription = null,
-                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        modifier = Modifier.size(20.dp)
+                                                },
+                                                modifier = Modifier.testTag("widget_pick_habit_${habit.id}")
+                                            )
+                                            if (idx < habitsWithLogs.lastIndex) {
+                                                HorizontalDivider(
+                                                    color = MaterialTheme.colorScheme.outlineVariant.copy(
+                                                        alpha = if (highContrast) 1f else 0.35f
                                                     )
-                                                    Column {
-                                                        Text(
-                                                            text = "High Contrast",
-                                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                                            color = MaterialTheme.colorScheme.onSurface
-                                                        )
-                                                        Text(
-                                                            text = "Stronger borders & grid steps on widgets & app",
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                        )
-                                                    }
-                                                }
-                                                Switch(
-                                                    checked = prefs.highContrastEnabled,
-                                                    onCheckedChange = {
-                                                        scope.launch {
-                                                            container.preferencesRepository.setHighContrastEnabled(it)
-                                                        }
-                                                    },
-                                                    modifier = Modifier.testTag("widget_toggle_high_contrast")
                                                 )
                                             }
                                         }
                                     }
                                 }
-
-                                item { Spacer(modifier = Modifier.height(16.dp)) }
                             }
+                        }
+
+                        item {
+                            Text(
+                                text = "Private Vault habits and tasks are always excluded from widgets.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 6.dp)
+                            )
                         }
                     }
                 }
@@ -688,21 +581,24 @@ private fun ConfigSectionCard(
     title: String,
     content: @Composable () -> Unit
 ) {
-    val highContrast = LocalHighContrast.current
     Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = if (highContrast) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerLow,
-        border = if (highContrast) BorderStroke(1.25.dp, MaterialTheme.colorScheme.outline) else null,
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurface
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary
             )
             content()
         }
@@ -710,213 +606,55 @@ private fun ConfigSectionCard(
 }
 
 @Composable
-private fun PresetCard(
-    preset: WidgetPreset,
+private fun HabitPickerOptionRow(
+    label: String,
+    subtitle: String,
+    icon: @Composable () -> Unit,
     selected: Boolean,
-    icon: ImageVector,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val highContrast = LocalHighContrast.current
-    val bg = if (selected) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh
-    }
-    val fg = if (selected) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
-    val border = when {
-        selected -> BorderStroke(if (highContrast) 2.dp else 1.5.dp, MaterialTheme.colorScheme.primary)
-        highContrast -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        else -> null
-    }
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = bg,
-        border = border,
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .testTag("widget_preset_${preset.name.lowercase()}")
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = fg,
-                modifier = Modifier.size(18.dp)
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = preset.label,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = fg
-                )
-                Text(
-                    text = preset.description,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = fg.copy(alpha = 0.78f)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun HabitPickerRow(
-    habitWithLogs: HabitWithLogs,
-    streak: Int,
-    selected: Boolean,
-    highContrast: Boolean,
-    isDark: Boolean,
-    onClick: () -> Unit
-) {
-    val habit = habitWithLogs.habit
-    val accent = Color(habit.colorArgb)
-    val coinTokens = remember(isDark, highContrast) { HabitPalettes.coinTokens(isDark, highContrast) }
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-        else MaterialTheme.colorScheme.surfaceContainer,
-        border = when {
-            selected -> BorderStroke(if (highContrast) 2.dp else 1.5.dp, MaterialTheme.colorScheme.primary)
-            highContrast -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            else -> null
-        },
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .testTag("widget_pick_habit_${habit.id}")
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(accent.copy(alpha = if (isDark) 0.24f else 0.16f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = IconRegistry.iconFor(habit.iconKey),
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = habit.name,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                val goalText = if (habit.trackingType == TrackingType.BINARY) {
-                    "Yes / No daily"
-                } else {
-                    "Goal: ${com.example.domain.UnitCatalog.formatAmount(habit.effectiveDailyTarget(), habit.unit, maxChars = 14)}"
-                }
-                Text(
-                    text = goalText,
-                    maxLines = 1,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(coinTokens.container.copy(alpha = 0.72f))
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.LocalFireDepartment,
-                    contentDescription = null,
-                    tint = coinTokens.accent,
-                    modifier = Modifier.size(13.dp)
-                )
-                Text(
-                    text = "${streak}d",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontFeatureSettings = "tnum"
-                    ),
-                    color = coinTokens.onContainer
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Box(
-                modifier = Modifier
-                    .size(24.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (selected) MaterialTheme.colorScheme.primary else Color.Transparent
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                if (selected) {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = "Selected",
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ConfigToggleRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    tag: String,
-    onCheckedChange: (Boolean) -> Unit
-) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
-            .padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+        icon()
+        Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
             )
         }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            modifier = Modifier.testTag(tag)
-        )
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = "Selected",
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
     }
 }

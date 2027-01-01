@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -52,7 +51,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import com.example.haptics.HapticsEngine
+import com.example.haptics.LocalHapticSettings
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -104,6 +106,8 @@ fun FloatingBottomNavigationOverlay(
     val highContrast = LocalHighContrast.current
     val scheme = MaterialTheme.colorScheme
     val view = LocalView.current
+    val context = LocalContext.current
+    val hapticSettings = LocalHapticSettings.current
 
     val barHeight = 60.dp
     val capsulePadding = 6.dp
@@ -232,7 +236,7 @@ fun FloatingBottomNavigationOverlay(
                                         role = Role.Tab
                                     ) {
                                         if (!isSelected) {
-                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                            HapticsEngine.playTick(context, view, hapticSettings)
                                             onSelectTab(tab)
                                         }
                                     }
@@ -297,7 +301,7 @@ fun FloatingBottomNavigationOverlay(
                     .clickable(
                         role = Role.Button,
                         onClick = {
-                            view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                            HapticsEngine.playTick(context, view, hapticSettings)
                             onFabClick()
                         }
                     )

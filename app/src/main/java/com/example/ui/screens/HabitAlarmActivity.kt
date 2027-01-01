@@ -505,7 +505,13 @@ private fun HabitAlarmScreen(
     }
     val modePillText = buildString {
         if (isPreview) append("PREVIEW · ")
-        append("HABIT ALARM · ")
+        val kindLabel = when {
+            isPreview && previewLabel.contains("EXPIRY", ignoreCase = true) -> "EXPIRY ALERT"
+            isPreview && previewLabel.contains("TASK", ignoreCase = true) -> "TASK REMINDER"
+            else -> "HABIT ALARM"
+        }
+        append(kindLabel)
+        append(" · ")
         append(audioModeLabel.uppercase())
     }
 
@@ -545,20 +551,33 @@ private fun HabitAlarmScreen(
             Surface(
                 shape = CircleShape,
                 color = scheme.primaryContainer,
-                border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.6f)),
+                border = BorderStroke(if (highContrast) 1.5.dp else 1.dp, scheme.primary.copy(alpha = 0.72f)),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 0.dp)
+                    .testTag("alarm_preview_badge")
             ) {
-                Text(
-                    text = previewLabel,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 1.sp
-                    ),
-                    color = scheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Notifications,
+                        contentDescription = null,
+                        tint = scheme.onPrimaryContainer,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = previewLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.9.sp
+                        ),
+                        color = scheme.onPrimaryContainer,
+                        maxLines = 1
+                    )
+                }
             }
         }
         Column(

@@ -22,11 +22,8 @@ object WidgetMidnightScheduler {
     private const val REQUEST_CODE = 9410
     const val ACTION_MIDNIGHT_REFRESH = "com.example.widget.ACTION_MIDNIGHT_REFRESH"
 
-    fun hasPlacedWidgets(context: Context): Boolean {
-        val manager = AppWidgetManager.getInstance(context) ?: return false
-        val ids = manager.getAppWidgetIds(ComponentName(context, HabitWidgetReceiver::class.java))
-        return ids.isNotEmpty()
-    }
+    fun hasPlacedWidgets(context: Context): Boolean =
+        WidgetRefreshHelper.hasAnyPlacedWidgets(context)
 
     fun scheduleNextMidnight(context: Context) {
         val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
@@ -82,7 +79,7 @@ class MidnightWidgetRefreshReceiver : BroadcastReceiver() {
                 com.example.data.local.DailyHistoryLogger.catchUpFinishedDays(context)
 
                 if (WidgetMidnightScheduler.hasPlacedWidgets(context)) {
-                    HabitHeatmapWidget.updateAll(context)
+                    WidgetRefreshHelper.refreshAllWidgets(context)
                 }
                 com.example.tile.HabitQuickTileService.requestRefresh(context)
                 WidgetMidnightScheduler.scheduleNextMidnight(context)

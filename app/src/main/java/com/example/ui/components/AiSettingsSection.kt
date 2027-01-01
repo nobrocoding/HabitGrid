@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ai.SecureKeyStore
 import com.example.security.AppLockManager
 import com.example.security.AuthAvailability
+import com.example.security.findFragmentActivity
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.Button
@@ -281,7 +282,7 @@ fun AiSettingsSection(
             // Biometric-gated masked saved API key row (always requires BiometricPrompt even if App Lock is OFF)
             if (preferences.aiHasApiKey) {
                 val keyCtx = LocalContext.current
-                val keyActivity = keyCtx as? FragmentActivity
+                val keyActivity = remember(keyCtx) { keyCtx.findFragmentActivity() }
                 val clipboard = LocalClipboardManager.current
                 val keyScope = rememberCoroutineScope()
                 val keyPrefsRepo = remember(keyCtx) { AppContainer.get(keyCtx.applicationContext).preferencesRepository }
@@ -353,12 +354,17 @@ fun AiSettingsSection(
                                         return@IconButton
                                     }
                                     val availability = AppLockManager.checkAvailability(keyCtx)
-                                    if (availability !is AuthAvailability.Available || keyActivity == null) {
+                                    if (availability !is AuthAvailability.Available) {
                                         keyRevealNotice = "Set a screen lock (PIN, pattern, or fingerprint) in Android Settings to reveal your saved key."
                                         return@IconButton
                                     }
+                                    val hostActivity = keyActivity ?: keyCtx.findFragmentActivity()
+                                    if (hostActivity == null) {
+                                        keyRevealNotice = "Unable to access device authentication from this sheet. Please reopen Settings and try again."
+                                        return@IconButton
+                                    }
                                     AppLockManager.authenticate(
-                                        activity = keyActivity,
+                                        activity = hostActivity,
                                         title = "Reveal Gemini API Key",
                                         subtitle = "Verify your identity to view your saved key",
                                         onSuccess = {

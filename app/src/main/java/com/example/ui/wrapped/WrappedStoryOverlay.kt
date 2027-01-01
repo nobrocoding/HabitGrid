@@ -267,14 +267,22 @@ fun WrappedStoryOverlay(
             if (!finalePlayed) {
                 finalePlayed = true
                 if (preferences.confettiEnabled) confettiTrigger++
-                if (WrappedSoundEngine.isHapticsAllowed(context, preferences.hapticsEnabled)) {
-                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                }
+                com.example.haptics.HapticsEngine.playWrappedSlide(
+                    context = context,
+                    view = view,
+                    isFinale = true,
+                    settings = preferences.toHapticSettings()
+                )
                 WrappedSoundEngine.playFinaleFlourish(context, preferences.celebrationSoundEnabled, userMuted)
             }
         } else {
-            if (currentPage > 0 && WrappedSoundEngine.isHapticsAllowed(context, preferences.hapticsEnabled)) {
-                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            if (currentPage > 0) {
+                com.example.haptics.HapticsEngine.playWrappedSlide(
+                    context = context,
+                    view = view,
+                    isFinale = false,
+                    settings = preferences.toHapticSettings()
+                )
             }
             when (currentPage) {
                 3, 4, 5 -> WrappedSoundEngine.playRevealChime(context, preferences.celebrationSoundEnabled, userMuted)

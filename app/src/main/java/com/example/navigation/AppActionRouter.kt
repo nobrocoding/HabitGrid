@@ -9,6 +9,7 @@ sealed interface AppActionTarget {
     data object OpenNewHabit : AppActionTarget
     data object OpenTasks : AppActionTarget
     data object OpenStats : AppActionTarget
+    data object OpenSettings : AppActionTarget
 
     data class AddTask(
         val title: String = "",
@@ -60,6 +61,7 @@ object AppActionRouter {
             normalizedHost == "habits" && normalizedPath == "/new" -> AppActionTarget.OpenNewHabit
             normalizedHost == "habits" && normalizedPath.isEmpty() -> AppActionTarget.OpenHabits
             normalizedHost == "stats" && normalizedPath.isEmpty() -> AppActionTarget.OpenStats
+            normalizedHost == "settings" && normalizedPath.isEmpty() -> AppActionTarget.OpenSettings
             else -> null
         }
     }

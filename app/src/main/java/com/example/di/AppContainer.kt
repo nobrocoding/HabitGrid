@@ -5,7 +5,7 @@ import com.example.data.HabitRepository
 import com.example.data.local.AppDatabase
 import com.example.data.local.PreferencesRepository
 import com.example.tile.HabitQuickTileService
-import com.example.widget.HabitHeatmapWidget
+import com.example.widget.WidgetRefreshHelper
 
 class AppContainer private constructor(context: Context) {
     private val appContext = context.applicationContext
@@ -14,7 +14,7 @@ class AppContainer private constructor(context: Context) {
     val preferencesRepository: PreferencesRepository = PreferencesRepository(
         context = appContext,
         onWidgetPrefsMutated = {
-            HabitHeatmapWidget.updateAll(appContext)
+            WidgetRefreshHelper.refreshAllWidgets(appContext)
             HabitQuickTileService.requestRefresh(appContext)
         }
     )
@@ -22,7 +22,7 @@ class AppContainer private constructor(context: Context) {
         dao = database.habitDao(),
         preferencesRepository = preferencesRepository,
         onDataMutated = {
-            HabitHeatmapWidget.updateAll(appContext)
+            WidgetRefreshHelper.refreshAllWidgets(appContext)
             HabitQuickTileService.requestRefresh(appContext)
         }
     )

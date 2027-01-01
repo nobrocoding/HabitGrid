@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -20,9 +19,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.haptics.HapticsEngine
+import com.example.haptics.LocalHapticSettings
 import com.example.ui.HabitFilter
 import com.example.ui.theme.LocalHighContrast
 
@@ -37,6 +39,8 @@ fun FilterChipRow(
 ) {
     val highContrast = LocalHighContrast.current
     val view = LocalView.current
+    val context = LocalContext.current
+    val hapticSettings = LocalHapticSettings.current
 
     Row(
         modifier = modifier
@@ -55,7 +59,7 @@ fun FilterChipRow(
             FilterChip(
                 selected = selected,
                 onClick = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    HapticsEngine.playTick(context, view, hapticSettings)
                     onSelectFilter(filter)
                 },
                 leadingIcon = if (selected) {

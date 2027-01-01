@@ -74,6 +74,9 @@ interface HabitDao {
         }
     }
 
+    @Query("UPDATE habits SET timeOfDay = :timeOfDay WHERE id = :habitId")
+    suspend fun updateHabitTimeOfDay(habitId: Long, timeOfDay: String)
+
     @Query("UPDATE habits SET highestRewardedMilestone = :milestone WHERE id = :habitId AND highestRewardedMilestone < :milestone")
     suspend fun updateHighestRewardedMilestone(habitId: Long, milestone: Int): Int
 

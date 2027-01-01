@@ -212,7 +212,10 @@ object HabitReminderScheduler {
     }
 
     fun dismissNotification(context: Context, habitId: Long) {
-        NotificationManagerCompat.from(context).cancel(REQUEST_BASE + (habitId.toInt() and 0x7FFF))
+        if (habitId <= 0L) return
+        runCatching {
+            NotificationManagerCompat.from(context).cancel(REQUEST_BASE + (habitId.toInt() and 0x7FFF))
+        }
     }
 }
 

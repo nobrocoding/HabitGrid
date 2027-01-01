@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -85,14 +86,19 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import com.example.haptics.HapticsEngine
+import com.example.haptics.LocalHapticSettings
 import com.example.data.local.GridDensity
 import com.example.data.local.HabitEntity
 import com.example.data.local.HabitExceptionEntity
+import com.example.data.local.HabitTimeOfDay
 import com.example.data.local.HabitWithLogs
 import com.example.data.local.WeekStartDay
 import com.example.domain.ExpiredStreakInfo
 import com.example.domain.HabitStackResolver
+import com.example.domain.StreakCalculator
 import com.example.ui.DashboardUiState
 import com.example.ui.HabitFilter
 import com.example.ui.UpNextPrompt
@@ -104,6 +110,7 @@ import com.example.ui.components.HabitCard
 import com.example.ui.components.LiquidGlassCoinPill
 import com.example.ui.components.LiquidGlassExtendedFab
 import com.example.ui.components.LiquidGlassIconButton
+import com.example.ui.components.TimeOfDaySectionHeader
 import com.example.ui.components.UpNextStackPill
 import com.example.ui.components.bindToGridScroll
 import com.example.ui.components.bindToScroll
@@ -151,11 +158,16 @@ fun DashboardScreen(
     bottomBarSlot: @Composable () -> Unit = {},
     showFab: Boolean = true,
     sharedBackdrop: com.example.ui.components.LiquidGlassBackdrop? = null,
-    onReorderHabits: (List<Long>) -> Unit = {}
+    onReorderHabits: (List<Long>) -> Unit = {},
+    groupByTimeOfDay: Boolean = false,
+    collapsedTimeOfDaySections: Set<String> = emptySet(),
+    onToggleTimeOfDaySection: (HabitTimeOfDay) -> Unit = {}
 ) {
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
     val view = LocalView.current
+    val context = LocalContext.current
+    val hapticSettings = LocalHapticSettings.current
     val reorderScope = rememberCoroutineScope()
     val canReorder = uiState.filter != HabitFilter.ARCHIVED
 
@@ -165,9 +177,67 @@ fun DashboardScreen(
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     var didReorderDuringDrag by remember { mutableStateOf(false) }
 
+    var currentTimeBucket by remember { mutableStateOf(HabitTimeOfDay.current()) }
+    LaunchedEffect(groupByTimeOfDay) {
+        if (!groupByTimeOfDay) return@LaunchedEffect
+        while (true) {
+            currentTimeBucket = HabitTimeOfDay.current()
+            val now = java.time.LocalTime.now()
+            val delayMs = ((60 - now.second).coerceAtLeast(1)) * 1000L
+            delay(delayMs)
+        }
+    }
+
     LaunchedEffect(uiState.filteredHabits, draggedHabitId) {
         if (draggedHabitId == null) {
             orderedHabits = uiState.filteredHabits
+        }
+    }
+
+    val timeOfDayGroups = remember(
+        groupByTimeOfDay,
+        orderedHabits,
+        uiState.today,
+        weekStartDay,
+        uiState.vacationModeEnabled,
+        uiState.vacationSinceEpochDay,
+        uiState.exceptions
+    ) {
+        if (!groupByTimeOfDay) emptyList()
+        else {
+            val todayEpoch = uiState.today.toEpochDay()
+            val byBucket = orderedHabits
+                .filter { !it.habit.isHidden }
+                .groupBy { it.habit.timeOfDayBucket() }
+            HabitTimeOfDay.sectionOrder.mapNotNull { bucket ->
+                val items = byBucket[bucket].orEmpty()
+                if (items.isEmpty()) null
+                else {
+                    val dueHabits = items.filter { hwl ->
+                        val logsByDay = hwl.logs.associateBy { it.epochDay }
+                        StreakCalculator.isDueToday(
+                            habit = hwl.habit,
+                            logsByDay = logsByDay,
+                            today = uiState.today,
+                            weekStartDay = weekStartDay.dayOfWeek,
+                            globalVacationEnabled = uiState.vacationModeEnabled,
+                            globalVacationSinceEpochDay = uiState.vacationSinceEpochDay,
+                            exceptions = uiState.exceptions
+                        )
+                    }
+                    val counting = if (dueHabits.isNotEmpty()) dueHabits else items
+                    val done = counting.count { hwl ->
+                        val todayLog = hwl.logs.firstOrNull { it.epochDay == todayEpoch }
+                        StreakCalculator.isSatisfiedOnDate(hwl.habit, uiState.today, todayLog, uiState.today)
+                    }
+                    TimeOfDayGroup(
+                        bucket = bucket,
+                        items = items,
+                        completedCount = done,
+                        totalCount = counting.size
+                    )
+                }
+            }
         }
     }
 
@@ -175,13 +245,54 @@ fun DashboardScreen(
         val current = orderedHabits.toMutableList()
         val fromIndex = current.indexOfFirst { it.habit.id == habitId }
         if (fromIndex < 0) return
-        val toIndex = (fromIndex + delta).coerceIn(0, current.lastIndex)
-        if (fromIndex == toIndex) return
-        val item = current.removeAt(fromIndex)
-        current.add(toIndex, item)
+        if (groupByTimeOfDay) {
+            val bucket = current[fromIndex].habit.timeOfDayBucket()
+            val groupIndices = current.indices.filter { current[it].habit.timeOfDayBucket() == bucket }
+            val posInGroup = groupIndices.indexOf(fromIndex)
+            val targetPos = (posInGroup + delta).coerceIn(0, groupIndices.lastIndex)
+            if (posInGroup == targetPos) return
+            val groupItems = groupIndices.map { current[it] }.toMutableList()
+            val moved = groupItems.removeAt(posInGroup)
+            groupItems.add(targetPos, moved)
+            groupIndices.forEachIndexed { idx, slotIndex ->
+                current[slotIndex] = groupItems[idx]
+            }
+        } else {
+            val toIndex = (fromIndex + delta).coerceIn(0, current.lastIndex)
+            if (fromIndex == toIndex) return
+            val item = current.removeAt(fromIndex)
+            current.add(toIndex, item)
+        }
         orderedHabits = current
-        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        HapticsEngine.playDragSnap(context, view, hapticSettings)
         onReorderHabits(current.map { it.habit.id })
+    }
+
+    fun moveHabitIntoTargetSlot(current: List<HabitWithLogs>, habitId: Long, targetKey: Any?): List<HabitWithLogs>? {
+        val targetId = targetKey as? Long ?: return null
+        if (targetId == habitId) return null
+        val fromIndex = current.indexOfFirst { it.habit.id == habitId }
+        val toIndex = current.indexOfFirst { it.habit.id == targetId }
+        if (fromIndex < 0 || toIndex < 0 || fromIndex == toIndex) return null
+        val updated = current.toMutableList()
+        if (groupByTimeOfDay) {
+            val bucket = updated[fromIndex].habit.timeOfDayBucket()
+            if (updated[toIndex].habit.timeOfDayBucket() != bucket) return null
+            val groupIndices = updated.indices.filter { updated[it].habit.timeOfDayBucket() == bucket }
+            val posFrom = groupIndices.indexOf(fromIndex)
+            val posTo = groupIndices.indexOf(toIndex)
+            if (posFrom < 0 || posTo < 0 || posFrom == posTo) return null
+            val groupItems = groupIndices.map { updated[it] }.toMutableList()
+            val moved = groupItems.removeAt(posFrom)
+            groupItems.add(posTo, moved)
+            groupIndices.forEachIndexed { idx, slotIndex ->
+                updated[slotIndex] = groupItems[idx]
+            }
+        } else {
+            val moved = updated.removeAt(fromIndex)
+            updated.add(toIndex, moved)
+        }
+        return updated
     }
 
     val density = LocalDensity.current
@@ -281,15 +392,40 @@ fun DashboardScreen(
         ) {
             val useTwoColumns = maxWidth >= 600.dp
 
-            LaunchedEffect(pendingScrollHabitId, uiState.filteredHabits, useTwoColumns) {
+            LaunchedEffect(pendingScrollHabitId, uiState.filteredHabits, useTwoColumns, groupByTimeOfDay, collapsedTimeOfDaySections) {
                 val targetId = pendingScrollHabitId ?: return@LaunchedEffect
-                val index = uiState.filteredHabits.indexOfFirst { it.habit.id == targetId }
-                if (index >= 0) {
-                    val itemIndex = index + 1 // +1 for header block
-                    if (useTwoColumns) {
-                        gridState.animateScrollToItem(itemIndex)
+                val targetHwl = uiState.filteredHabits.firstOrNull { it.habit.id == targetId }
+                if (targetHwl != null) {
+                    val itemIndex = if (groupByTimeOfDay) {
+                        val targetBucket = targetHwl.habit.timeOfDayBucket()
+                        if (targetBucket.name in collapsedTimeOfDaySections) {
+                            onToggleTimeOfDaySection(targetBucket)
+                            return@LaunchedEffect
+                        }
+                        var idx = 1 // header_block
+                        var found = -1
+                        for (group in timeOfDayGroups) {
+                            idx += 1 // section header
+                            if (group.bucket.name !in collapsedTimeOfDaySections) {
+                                val pos = group.items.indexOfFirst { it.habit.id == targetId }
+                                if (pos >= 0) {
+                                    found = idx + pos
+                                    break
+                                }
+                                idx += group.items.size
+                            }
+                        }
+                        found
                     } else {
-                        listState.animateScrollToItem(itemIndex)
+                        val index = uiState.filteredHabits.indexOfFirst { it.habit.id == targetId }
+                        if (index >= 0) index + 1 else -1
+                    }
+                    if (itemIndex >= 0) {
+                        if (useTwoColumns) {
+                            gridState.animateScrollToItem(itemIndex)
+                        } else {
+                            listState.animateScrollToItem(itemIndex)
+                        }
                     }
                     highlightedHabitId = targetId
                     pendingScrollHabitId = null
@@ -369,6 +505,164 @@ fun DashboardScreen(
                                     onShowArchivedClick = { onSelectFilter(HabitFilter.ARCHIVED) }
                                 )
                             }
+                        } else if (groupByTimeOfDay) {
+                            timeOfDayGroups.forEach { group ->
+                                val isCollapsed = group.bucket.name in collapsedTimeOfDaySections
+                                item(
+                                    key = "tod_header_${group.bucket.name}",
+                                    span = { GridItemSpan(2) }
+                                ) {
+                                    TimeOfDaySectionHeader(
+                                        bucket = group.bucket,
+                                        completedCount = group.completedCount,
+                                        totalCount = group.totalCount,
+                                        isCurrentTimeBucket = group.bucket == currentTimeBucket,
+                                        isCollapsed = isCollapsed,
+                                        onToggleCollapse = { onToggleTimeOfDaySection(group.bucket) },
+                                        modifier = Modifier
+                                            .padding(top = 4.dp)
+                                            .animateItem(
+                                                fadeInSpec = tween(200),
+                                                fadeOutSpec = tween(160),
+                                                placementSpec = spring(stiffness = 460f, dampingRatio = 0.85f)
+                                            )
+                                    )
+                                }
+                                if (!isCollapsed) {
+                                    gridItems(group.items, key = { it.habit.id }) { hwl ->
+                                        val habitId = hwl.habit.id
+                                        val isDragging = draggedHabitId == habitId
+                                        val dragScale by animateFloatAsState(
+                                            targetValue = if (isDragging) 1.03f else 1f,
+                                            animationSpec = spring(stiffness = 500f, dampingRatio = 0.78f),
+                                            label = "drag_scale_grid_tod_$habitId"
+                                        )
+                                        val posInGroup = group.items.indexOfFirst { it.habit.id == habitId }
+                                        val reorderActions = if (canReorder && group.items.size > 1) {
+                                            buildList {
+                                                if (posInGroup > 0) {
+                                                    add(CustomAccessibilityAction("Move up") { commitMoveBy(habitId, -1); true })
+                                                }
+                                                if (posInGroup in 0 until group.items.lastIndex) {
+                                                    add(CustomAccessibilityAction("Move down") { commitMoveBy(habitId, 1); true })
+                                                }
+                                            }
+                                        } else emptyList()
+
+                                        HabitCard(
+                                            habitWithLogs = hwl,
+                                            today = uiState.today,
+                                            gridDensity = gridDensity,
+                                            coinBalance = uiState.coinBalance,
+                                            weekStartDay = weekStartDay.dayOfWeek,
+                                            globalVacationEnabled = uiState.vacationModeEnabled,
+                                            globalVacationSinceEpochDay = uiState.vacationSinceEpochDay,
+                                            exceptions = uiState.exceptions,
+                                            stackedAfterName = HabitStackResolver.parentNameFor(hwl.habit, allHabitsById),
+                                            isHighlighted = highlightedHabitId == habitId,
+                                            isDragging = isDragging,
+                                            onHeaderClick = { onHabitClick(habitId) },
+                                            onToggleBinaryToday = { onToggleBinaryToday(habitId) },
+                                            onIncrementToday = { onIncrementToday(habitId) },
+                                            onDecrementToday = { onDecrementToday(habitId) },
+                                            onEditTileDate = { epochDay -> selectedDateTarget = hwl to epochDay },
+                                            onReviveClick = { expired -> onReviveClick(hwl.habit, expired) },
+                                            onResumeHabit = { onResumeHabit(habitId) },
+                                            onManageException = onManageException,
+                                            onClearTileNote = onSaveDayNote?.let { cb ->
+                                                { epochDay -> cb(habitId, epochDay, null) }
+                                            },
+                                            transientMotivationLine = returningHabitLines[habitId],
+                                            modifier = Modifier
+                                                .animateItem(
+                                                    fadeInSpec = tween(220),
+                                                    fadeOutSpec = tween(160),
+                                                    placementSpec = spring(stiffness = 460f, dampingRatio = 0.85f)
+                                                )
+                                                .zIndex(if (isDragging) 10f else 0f)
+                                                .graphicsLayer {
+                                                    scaleX = dragScale
+                                                    scaleY = dragScale
+                                                    translationX = if (isDragging) dragOffsetX else 0f
+                                                    translationY = if (isDragging) dragOffsetY else 0f
+                                                }
+                                                .semantics {
+                                                    if (reorderActions.isNotEmpty()) {
+                                                        customActions = reorderActions
+                                                    }
+                                                }
+                                                .then(
+                                                    if (!canReorder) Modifier
+                                                    else Modifier.pointerInput(habitId, group.bucket) {
+                                                        detectDragGesturesAfterLongPress(
+                                                            onDragStart = {
+                                                                draggedHabitId = habitId
+                                                                dragOffsetX = 0f
+                                                                dragOffsetY = 0f
+                                                                didReorderDuringDrag = false
+                                                                HapticsEngine.playDragGrab(context, view, hapticSettings)
+                                                            },
+                                                            onDragEnd = {
+                                                                if (didReorderDuringDrag) {
+                                                                    onReorderHabits(orderedHabits.map { it.habit.id })
+                                                                }
+                                                                draggedHabitId = null
+                                                                dragOffsetX = 0f
+                                                                dragOffsetY = 0f
+                                                                didReorderDuringDrag = false
+                                                            },
+                                                            onDragCancel = {
+                                                                if (didReorderDuringDrag) {
+                                                                    onReorderHabits(orderedHabits.map { it.habit.id })
+                                                                }
+                                                                draggedHabitId = null
+                                                                dragOffsetX = 0f
+                                                                dragOffsetY = 0f
+                                                                didReorderDuringDrag = false
+                                                            },
+                                                            onDrag = { change, dragAmount ->
+                                                                change.consume()
+                                                                dragOffsetX += dragAmount.x
+                                                                dragOffsetY += dragAmount.y
+                                                                val visibleItems = gridState.layoutInfo.visibleItemsInfo
+                                                                val draggedInfo = visibleItems.firstOrNull { it.key == habitId } ?: return@detectDragGesturesAfterLongPress
+                                                                val centerX = draggedInfo.offset.x + dragOffsetX + draggedInfo.size.width / 2f
+                                                                val centerY = draggedInfo.offset.y + dragOffsetY + draggedInfo.size.height / 2f
+                                                                val targetInfo = visibleItems.firstOrNull { info ->
+                                                                    val targetId = info.key as? Long ?: return@firstOrNull false
+                                                                    targetId != habitId &&
+                                                                        orderedHabits.firstOrNull { it.habit.id == targetId }?.habit?.timeOfDayBucket() == group.bucket &&
+                                                                        centerX in info.offset.x.toFloat()..(info.offset.x + info.size.width).toFloat() &&
+                                                                        centerY in info.offset.y.toFloat()..(info.offset.y + info.size.height).toFloat()
+                                                                }
+                                                                if (targetInfo != null) {
+                                                                    val updated = moveHabitIntoTargetSlot(orderedHabits, habitId, targetInfo.key)
+                                                                    if (updated != null) {
+                                                                        orderedHabits = updated
+                                                                        dragOffsetX += (draggedInfo.offset.x - targetInfo.offset.x).toFloat()
+                                                                        dragOffsetY += (draggedInfo.offset.y - targetInfo.offset.y).toFloat()
+                                                                        didReorderDuringDrag = true
+                                                                        HapticsEngine.playDragSnap(context, view, hapticSettings)
+                                                                    }
+                                                                }
+                                                                val vpStart = gridState.layoutInfo.viewportStartOffset.toFloat()
+                                                                val vpEnd = gridState.layoutInfo.viewportEndOffset.toFloat()
+                                                                val scrollDelta = when {
+                                                                    centerY < vpStart + autoScrollEdgePx -> -autoScrollMaxStepPx * 0.5f
+                                                                    centerY > vpEnd - autoScrollEdgePx -> autoScrollMaxStepPx * 0.5f
+                                                                    else -> 0f
+                                                                }
+                                                                if (scrollDelta != 0f) {
+                                                                    reorderScope.launch { gridState.scrollBy(scrollDelta) }
+                                                                }
+                                                            }
+                                                        )
+                                                    }
+                                                )
+                                        )
+                                    }
+                                }
+                            }
                         } else {
                             gridItems(orderedHabits, key = { it.habit.id }) { hwl ->
                                 val habitId = hwl.habit.id
@@ -437,7 +731,7 @@ fun DashboardScreen(
                                                         dragOffsetX = 0f
                                                         dragOffsetY = 0f
                                                         didReorderDuringDrag = false
-                                                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                                        HapticsEngine.playDragGrab(context, view, hapticSettings)
                                                     },
                                                     onDragEnd = {
                                                         if (didReorderDuringDrag) {
@@ -484,7 +778,7 @@ fun DashboardScreen(
                                                                 dragOffsetX += (draggedInfo.offset.x - targetInfo.offset.x).toFloat()
                                                                 dragOffsetY += (draggedInfo.offset.y - targetInfo.offset.y).toFloat()
                                                                 didReorderDuringDrag = true
-                                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                                HapticsEngine.playDragSnap(context, view, hapticSettings)
                                                             }
                                                         }
                                                         val vpStart = gridState.layoutInfo.viewportStartOffset.toFloat()
@@ -537,6 +831,156 @@ fun DashboardScreen(
                                     onCreateHabitClick = onCreateHabitClick,
                                     onShowArchivedClick = { onSelectFilter(HabitFilter.ARCHIVED) }
                                 )
+                            }
+                        } else if (groupByTimeOfDay) {
+                            timeOfDayGroups.forEach { group ->
+                                val isCollapsed = group.bucket.name in collapsedTimeOfDaySections
+                                item(key = "tod_header_${group.bucket.name}") {
+                                    TimeOfDaySectionHeader(
+                                        bucket = group.bucket,
+                                        completedCount = group.completedCount,
+                                        totalCount = group.totalCount,
+                                        isCurrentTimeBucket = group.bucket == currentTimeBucket,
+                                        isCollapsed = isCollapsed,
+                                        onToggleCollapse = { onToggleTimeOfDaySection(group.bucket) },
+                                        modifier = Modifier
+                                            .padding(top = 4.dp)
+                                            .animateItem(
+                                                fadeInSpec = tween(200),
+                                                fadeOutSpec = tween(160),
+                                                placementSpec = spring(stiffness = 460f, dampingRatio = 0.85f)
+                                            )
+                                    )
+                                }
+                                if (!isCollapsed) {
+                                    items(group.items, key = { it.habit.id }) { hwl ->
+                                        val habitId = hwl.habit.id
+                                        val isDragging = draggedHabitId == habitId
+                                        val dragScale by animateFloatAsState(
+                                            targetValue = if (isDragging) 1.03f else 1f,
+                                            animationSpec = spring(stiffness = 500f, dampingRatio = 0.78f),
+                                            label = "drag_scale_list_tod_$habitId"
+                                        )
+                                        val posInGroup = group.items.indexOfFirst { it.habit.id == habitId }
+                                        val reorderActions = if (canReorder && group.items.size > 1) {
+                                            buildList {
+                                                if (posInGroup > 0) {
+                                                    add(CustomAccessibilityAction("Move up") { commitMoveBy(habitId, -1); true })
+                                                }
+                                                if (posInGroup in 0 until group.items.lastIndex) {
+                                                    add(CustomAccessibilityAction("Move down") { commitMoveBy(habitId, 1); true })
+                                                }
+                                            }
+                                        } else emptyList()
+
+                                        HabitCard(
+                                            habitWithLogs = hwl,
+                                            today = uiState.today,
+                                            gridDensity = gridDensity,
+                                            coinBalance = uiState.coinBalance,
+                                            weekStartDay = weekStartDay.dayOfWeek,
+                                            globalVacationEnabled = uiState.vacationModeEnabled,
+                                            globalVacationSinceEpochDay = uiState.vacationSinceEpochDay,
+                                            exceptions = uiState.exceptions,
+                                            stackedAfterName = HabitStackResolver.parentNameFor(hwl.habit, allHabitsById),
+                                            isHighlighted = highlightedHabitId == habitId,
+                                            isDragging = isDragging,
+                                            onHeaderClick = { onHabitClick(habitId) },
+                                            onToggleBinaryToday = { onToggleBinaryToday(habitId) },
+                                            onIncrementToday = { onIncrementToday(habitId) },
+                                            onDecrementToday = { onDecrementToday(habitId) },
+                                            onEditTileDate = { epochDay -> selectedDateTarget = hwl to epochDay },
+                                            onReviveClick = { expired -> onReviveClick(hwl.habit, expired) },
+                                            onResumeHabit = { onResumeHabit(habitId) },
+                                            onManageException = onManageException,
+                                            onClearTileNote = onSaveDayNote?.let { cb ->
+                                                { epochDay -> cb(habitId, epochDay, null) }
+                                            },
+                                            transientMotivationLine = returningHabitLines[habitId],
+                                            modifier = Modifier
+                                                .animateItem(
+                                                    fadeInSpec = tween(220),
+                                                    fadeOutSpec = tween(160),
+                                                    placementSpec = spring(stiffness = 460f, dampingRatio = 0.85f)
+                                                )
+                                                .zIndex(if (isDragging) 10f else 0f)
+                                                .graphicsLayer {
+                                                    scaleX = dragScale
+                                                    scaleY = dragScale
+                                                    translationY = if (isDragging) dragOffsetY else 0f
+                                                }
+                                                .semantics {
+                                                    if (reorderActions.isNotEmpty()) {
+                                                        customActions = reorderActions
+                                                    }
+                                                }
+                                                .then(
+                                                    if (!canReorder) Modifier
+                                                    else Modifier.pointerInput(habitId, group.bucket) {
+                                                        detectDragGesturesAfterLongPress(
+                                                            onDragStart = {
+                                                                draggedHabitId = habitId
+                                                                dragOffsetX = 0f
+                                                                dragOffsetY = 0f
+                                                                didReorderDuringDrag = false
+                                                                HapticsEngine.playDragGrab(context, view, hapticSettings)
+                                                            },
+                                                            onDragEnd = {
+                                                                if (didReorderDuringDrag) {
+                                                                    onReorderHabits(orderedHabits.map { it.habit.id })
+                                                                }
+                                                                draggedHabitId = null
+                                                                dragOffsetX = 0f
+                                                                dragOffsetY = 0f
+                                                                didReorderDuringDrag = false
+                                                            },
+                                                            onDragCancel = {
+                                                                if (didReorderDuringDrag) {
+                                                                    onReorderHabits(orderedHabits.map { it.habit.id })
+                                                                }
+                                                                draggedHabitId = null
+                                                                dragOffsetX = 0f
+                                                                dragOffsetY = 0f
+                                                                didReorderDuringDrag = false
+                                                            },
+                                                            onDrag = { change, dragAmount ->
+                                                                change.consume()
+                                                                dragOffsetY += dragAmount.y
+                                                                val visibleItems = listState.layoutInfo.visibleItemsInfo
+                                                                val draggedInfo = visibleItems.firstOrNull { it.key == habitId } ?: return@detectDragGesturesAfterLongPress
+                                                                val centerY = draggedInfo.offset + dragOffsetY + draggedInfo.size / 2f
+                                                                val targetInfo = visibleItems.firstOrNull { info ->
+                                                                    val targetId = info.key as? Long ?: return@firstOrNull false
+                                                                    targetId != habitId &&
+                                                                        orderedHabits.firstOrNull { it.habit.id == targetId }?.habit?.timeOfDayBucket() == group.bucket &&
+                                                                        centerY in info.offset.toFloat()..(info.offset + info.size).toFloat()
+                                                                }
+                                                                if (targetInfo != null) {
+                                                                    val updated = moveHabitIntoTargetSlot(orderedHabits, habitId, targetInfo.key)
+                                                                    if (updated != null) {
+                                                                        orderedHabits = updated
+                                                                        dragOffsetY += (draggedInfo.offset - targetInfo.offset).toFloat()
+                                                                        didReorderDuringDrag = true
+                                                                        HapticsEngine.playDragSnap(context, view, hapticSettings)
+                                                                    }
+                                                                }
+                                                                val vpStart = listState.layoutInfo.viewportStartOffset.toFloat()
+                                                                val vpEnd = listState.layoutInfo.viewportEndOffset.toFloat()
+                                                                val scrollDelta = when {
+                                                                    centerY < vpStart + autoScrollEdgePx -> -autoScrollMaxStepPx * 0.5f
+                                                                    centerY > vpEnd - autoScrollEdgePx -> autoScrollMaxStepPx * 0.5f
+                                                                    else -> 0f
+                                                                }
+                                                                if (scrollDelta != 0f) {
+                                                                    reorderScope.launch { listState.scrollBy(scrollDelta) }
+                                                                }
+                                                            }
+                                                        )
+                                                    }
+                                                )
+                                        )
+                                    }
+                                }
                             }
                         } else {
                             items(orderedHabits, key = { it.habit.id }) { hwl ->
@@ -605,7 +1049,7 @@ fun DashboardScreen(
                                                         dragOffsetX = 0f
                                                         dragOffsetY = 0f
                                                         didReorderDuringDrag = false
-                                                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                                        HapticsEngine.playDragGrab(context, view, hapticSettings)
                                                     },
                                                     onDragEnd = {
                                                         if (didReorderDuringDrag) {
@@ -649,7 +1093,7 @@ fun DashboardScreen(
                                                                 orderedHabits = updated
                                                                 dragOffsetY += (draggedInfo.offset - targetInfo.offset).toFloat()
                                                                 didReorderDuringDrag = true
-                                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                                HapticsEngine.playDragSnap(context, view, hapticSettings)
                                                             }
                                                         }
                                                         val vpStart = listState.layoutInfo.viewportStartOffset.toFloat()
@@ -750,6 +1194,13 @@ fun DashboardScreen(
     }
 }
 
+private data class TimeOfDayGroup(
+    val bucket: HabitTimeOfDay,
+    val items: List<HabitWithLogs>,
+    val completedCount: Int,
+    val totalCount: Int
+)
+
 @Composable
 private fun DashboardHeaderBlock(
     uiState: DashboardUiState,
@@ -762,6 +1213,8 @@ private fun DashboardHeaderBlock(
     dailyMotivationLine: String? = null
 ) {
     val view = LocalView.current
+    val context = LocalContext.current
+    val hapticSettings = LocalHapticSettings.current
     val highContrast = LocalHighContrast.current
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -803,7 +1256,7 @@ private fun DashboardHeaderBlock(
                     }
                     TextButton(
                         onClick = {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            HapticsEngine.playTick(context, view, hapticSettings)
                             onResumeVacation()
                         },
                         modifier = Modifier.testTag("vacation_mode_resume_button")
@@ -879,7 +1332,7 @@ private fun DashboardHeaderBlock(
                 else MaterialTheme.colorScheme.surfaceContainerLow,
                 border = pillBorder,
                 onClick = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    HapticsEngine.playTick(context, view, hapticSettings)
                     onToggleSickToday()
                 },
                 modifier = Modifier
@@ -914,7 +1367,7 @@ private fun DashboardHeaderBlock(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 border = pillBorder,
                 onClick = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    HapticsEngine.playTick(context, view, hapticSettings)
                     onOpenExceptions()
                 },
                 modifier = Modifier
@@ -968,7 +1421,7 @@ private fun DashboardHeaderBlock(
                         color = if (selected) MaterialTheme.colorScheme.primary
                         else Color.Transparent,
                         onClick = {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            HapticsEngine.playTick(context, view, hapticSettings)
                             onSelectGridDensity(density)
                         },
                         modifier = Modifier

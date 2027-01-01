@@ -215,6 +215,8 @@ fun HabitCard(
     val isRestToday = !isProtectedToday && !habit.isScheduledOnDate(today)
     val accent = remember(habit.colorArgb) { Color(habit.colorArgb) }
     val view = LocalView.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val hapticSettings = com.example.haptics.LocalHapticSettings.current
 
     var selectedTileEpoch by remember(habit.id) { mutableStateOf<Long?>(null) }
 
@@ -398,9 +400,11 @@ fun HabitCard(
                                         .scale(checkScale)
                                         .clip(CircleShape)
                                         .clickable(enabled = !habit.isArchived && !isPausedToday) {
-                                            view.performHapticFeedback(
-                                                if (isDoneToday) HapticFeedbackConstants.CLOCK_TICK
-                                                else HapticFeedbackConstants.CONFIRM
+                                            com.example.haptics.HapticsEngine.playHabitCheck(
+                                                context = context,
+                                                view = view,
+                                                isCompleting = !isDoneToday,
+                                                settings = hapticSettings
                                             )
                                             bounceTrigger = true
                                             onToggleBinaryToday()
@@ -465,7 +469,12 @@ fun HabitCard(
                                                     .size(width = 30.dp, height = 38.dp)
                                                     .clip(CircleShape)
                                                     .clickable {
-                                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                        com.example.haptics.HapticsEngine.playHabitStep(
+                                                            context = context,
+                                                            view = view,
+                                                            hitTarget = false,
+                                                            settings = hapticSettings
+                                                        )
                                                         onDecrementToday()
                                                     }
                                                     .testTag("habit_decrement_${habit.id}")
@@ -487,17 +496,23 @@ fun HabitCard(
                                                 .combinedClickable(
                                                     enabled = !habit.isArchived && !isPausedToday,
                                                     onClick = {
-                                                        view.performHapticFeedback(
-                                                            if (!habit.isQuitHabit && todayValue + todayStep + 0.0001 >= todayTarget) {
-                                                                HapticFeedbackConstants.CONFIRM
-                                                            } else HapticFeedbackConstants.CLOCK_TICK
+                                                        com.example.haptics.HapticsEngine.playHabitStep(
+                                                            context = context,
+                                                            view = view,
+                                                            hitTarget = !habit.isQuitHabit && todayValue + todayStep + 0.0001 >= todayTarget,
+                                                            settings = hapticSettings
                                                         )
                                                         bounceTrigger = true
                                                         onIncrementToday()
                                                     },
                                                     onLongClick = {
                                                         if (todayValue > 0.0) {
-                                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                            com.example.haptics.HapticsEngine.playHabitStep(
+                                                                context = context,
+                                                                view = view,
+                                                                hitTarget = false,
+                                                                settings = hapticSettings
+                                                            )
                                                             bounceTrigger = true
                                                             onDecrementToday()
                                                         }

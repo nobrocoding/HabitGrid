@@ -92,6 +92,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.local.HabitEntity
 import com.example.data.local.HabitPolarity
+import com.example.data.local.HabitTimeOfDay
 import com.example.data.local.ScheduleType
 import com.example.data.local.TrackingType
 import com.example.domain.HabitStackResolver
@@ -99,6 +100,7 @@ import com.example.domain.HeatmapGridBuilder
 import com.example.domain.UnitCatalog
 import com.example.ui.components.IconRegistry
 import com.example.ui.components.UnitAndTargetSection
+import com.example.ui.components.icon
 import com.example.ui.theme.HabitPalettes
 import java.time.DayOfWeek
 import java.time.Instant
@@ -140,7 +142,8 @@ fun HabitEditorSheet(
         polarity: HabitPolarity,
         stackedAfterHabitId: Long?,
         quickStep: Double,
-        dailyTargetDecimal: Double?
+        dailyTargetDecimal: Double?,
+        timeOfDay: String
     ) -> Unit,
     onUpdate: (HabitEntity) -> Unit,
     onToggleArchive: (Long, Boolean) -> Unit,
@@ -213,6 +216,7 @@ fun HabitEditorSheet(
     // Reminder state
     var reminderEnabled by remember(existingHabit) { mutableStateOf(existingHabit?.reminderEnabled ?: false) }
     var reminderStyleOverride by remember(existingHabit) { mutableStateOf(existingHabit?.reminderStyleOverride ?: "DEFAULT") }
+    var timeOfDay by remember(existingHabit) { mutableStateOf(existingHabit?.timeOfDayBucket() ?: HabitTimeOfDay.ANYTIME) }
     var hasTime by remember(existingHabit) { mutableStateOf(existingHabit?.hasScheduledTime ?: false) }
     var scheduledHour by remember(existingHabit) { mutableIntStateOf(existingHabit?.scheduledHour ?: 8) }
     var scheduledMinute by remember(existingHabit) { mutableIntStateOf(existingHabit?.scheduledMinute ?: 0) }
@@ -855,6 +859,52 @@ fun HabitEditorSheet(
 
             Spacer(modifier = Modifier.height(14.dp))
 
+            // Optional Time-of-Day Grouping Pills
+            Text(
+                text = "Time of Day (optional)",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(end = 8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("time_of_day_chip_row")
+            ) {
+                items(HabitTimeOfDay.editorOrder, key = { it.name }) { bucket ->
+                    val selected = timeOfDay == bucket
+                    FilterChip(
+                        selected = selected,
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            timeOfDay = bucket
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = bucket.icon(),
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = bucket.label,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("time_of_day_chip_${bucket.name.lowercase()}")
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
             // Scheduled Reminder & Full-Screen Alarm section
             Surface(
                 shape = RoundedCornerShape(20.dp),
@@ -1023,7 +1073,8 @@ fun HabitEditorSheet(
                             polarity,
                             effectiveParentId,
                             parsedQuickStep,
-                            storedDecimalTarget
+                            storedDecimalTarget,
+                            timeOfDay.name
                         )
                     } else {
                         val todayEpoch = LocalDate.now().toEpochDay()
@@ -1049,7 +1100,8 @@ fun HabitEditorSheet(
                                 pausedSinceEpochDay = if (isPaused) (existingHabit.pausedSinceEpochDay ?: todayEpoch) else null,
                                 pauseUntilEpochDay = if (isPaused) pauseUntilEpochDay else null,
                                 stackedAfterHabitId = effectiveParentId,
-                                reminderStyleOverride = reminderStyleOverride
+                                reminderStyleOverride = reminderStyleOverride,
+                                timeOfDay = timeOfDay.name
                             )
                         )
                     }

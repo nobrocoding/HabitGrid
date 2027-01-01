@@ -44,7 +44,8 @@ data class BackupPreferences(
     val alarmShowReviveCoinProgress: Boolean? = null,
     val alarmShowAmbientGlow: Boolean? = null,
     val alarmRemindLaterMinutes: Int? = null,
-    val alarmSnoozeMinutes: Int? = null
+    val alarmSnoozeMinutes: Int? = null,
+    val groupHabitsByTimeOfDay: Boolean? = null
 )
 
 @Serializable
@@ -75,7 +76,8 @@ data class BackupHabit(
     val quickStep: Double = 1.0,
     val dailyTargetDecimal: Double? = null,
     val isHidden: Boolean = false,
-    val reminderStyleOverride: String = "DEFAULT"
+    val reminderStyleOverride: String = "DEFAULT",
+    val timeOfDay: String = HabitTimeOfDay.ANYTIME.name
 )
 
 @Serializable

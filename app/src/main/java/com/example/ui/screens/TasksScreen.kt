@@ -2,8 +2,13 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
-import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -36,7 +41,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.BarChart
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -58,6 +62,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -66,12 +72,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -80,6 +91,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -98,10 +110,12 @@ import com.example.ui.components.LiquidGlassBackdrop
 import com.example.ui.components.LiquidGlassCoinPill
 import com.example.ui.components.LiquidGlassIconButton
 import com.example.ui.components.StatusBarProgressiveBlurScrim
+import com.example.ui.components.TaskHaptics
 import com.example.ui.components.bindToScroll
 import com.example.ui.components.liquidGlassSource
 import com.example.ui.theme.LocalHighContrast
 import com.example.ui.theme.LocalIsDarkTheme
+import kotlin.math.min
 import java.time.LocalDate
 import java.time.format.TextStyle
 import java.util.Locale
@@ -128,7 +142,8 @@ fun TasksScreen(
     onOpenSettings: () -> Unit,
     onToggleTaskCompleted: (Long) -> Unit,
     onEditTask: (TaskEntity) -> Unit,
-    onQuickAddTaskForDate: (epochDay: Long?) -> Unit
+    onQuickAddTaskForDate: (epochDay: Long?) -> Unit,
+    hapticsEnabled: Boolean = true
 ) {
     var subTab by remember { mutableStateOf(TasksSubTab.TIMELINE) }
     var filterMode by remember { mutableStateOf(TaskTimelineFilter.ALL) }
@@ -136,6 +151,8 @@ fun TasksScreen(
     var showFilterDropdown by remember { mutableStateOf(false) }
     var searchVisible by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    // Preserves in-flight strike-off progress when a task moves between active/completed sections.
+    val animProgressCache = remember { mutableStateMapOf<Long, Float>() }
 
     val listState = rememberLazyListState()
     backdrop.bindToScroll(listState)
@@ -388,7 +405,9 @@ fun TasksScreen(
                                     section = section,
                                     onToggleTask = onToggleTaskCompleted,
                                     onEditTask = onEditTask,
-                                    onQuickAdd = { onQuickAddTaskForDate(epoch) }
+                                    onQuickAdd = { onQuickAddTaskForDate(epoch) },
+                                    hapticsEnabled = hapticsEnabled,
+                                    animProgressCache = animProgressCache
                                 )
                             }
                         } else {
@@ -410,6 +429,8 @@ fun TasksScreen(
                                         today = today,
                                         onToggle = onToggleTaskCompleted,
                                         onClick = { onEditTask(task) },
+                                        hapticsEnabled = hapticsEnabled,
+                                        animProgressCache = animProgressCache,
                                         modifier = Modifier.animateItem()
                                     )
                                 }
@@ -423,6 +444,8 @@ fun TasksScreen(
                                         today = today,
                                         onToggle = onToggleTaskCompleted,
                                         onClick = { onEditTask(task) },
+                                        hapticsEnabled = hapticsEnabled,
+                                        animProgressCache = animProgressCache,
                                         modifier = Modifier.animateItem()
                                     )
                                 }
@@ -436,6 +459,8 @@ fun TasksScreen(
                                         today = today,
                                         onToggle = onToggleTaskCompleted,
                                         onClick = { onEditTask(task) },
+                                        hapticsEnabled = hapticsEnabled,
+                                        animProgressCache = animProgressCache,
                                         modifier = Modifier.animateItem()
                                     )
                                 }
@@ -540,7 +565,9 @@ private fun TaskTimelineSectionRow(
     section: TaskTimelineDaySection,
     onToggleTask: (Long) -> Unit,
     onEditTask: (TaskEntity) -> Unit,
-    onQuickAdd: () -> Unit
+    onQuickAdd: () -> Unit,
+    hapticsEnabled: Boolean,
+    animProgressCache: MutableMap<Long, Float>
 ) {
     val scheme = MaterialTheme.colorScheme
     val railColor = scheme.outlineVariant.copy(alpha = 0.7f)
@@ -674,25 +701,33 @@ private fun TaskTimelineSectionRow(
                         )
                     }
                     group.tasks.forEach { task ->
-                        TaskRowCard(
-                            task = task,
-                            showDateBadge = false,
-                            today = section.date,
-                            onToggle = onToggleTask,
-                            onClick = { onEditTask(task) }
-                        )
+                        androidx.compose.runtime.key(task.id) {
+                            TaskRowCard(
+                                task = task,
+                                showDateBadge = false,
+                                today = section.date,
+                                onToggle = onToggleTask,
+                                onClick = { onEditTask(task) },
+                                hapticsEnabled = hapticsEnabled,
+                                animProgressCache = animProgressCache
+                            )
+                        }
                     }
                 }
 
                 // Completed tasks stay directly visible inline right below active tasks
                 section.completedTasks.forEach { task ->
-                    TaskRowCard(
-                        task = task,
-                        showDateBadge = false,
-                        today = section.date,
-                        onToggle = onToggleTask,
-                        onClick = { onEditTask(task) }
-                    )
+                    androidx.compose.runtime.key(task.id) {
+                        TaskRowCard(
+                            task = task,
+                            showDateBadge = false,
+                            today = section.date,
+                            onToggle = onToggleTask,
+                            onClick = { onEditTask(task) },
+                            hapticsEnabled = hapticsEnabled,
+                            animProgressCache = animProgressCache
+                        )
+                    }
                 }
 
                 // Inline "+ Add task" button
@@ -725,15 +760,88 @@ private fun TaskRowCard(
     today: LocalDate,
     onToggle: (Long) -> Unit,
     onClick: () -> Unit,
+    hapticsEnabled: Boolean,
+    animProgressCache: MutableMap<Long, Float>,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
     val highContrast = LocalHighContrast.current
     val view = LocalView.current
+    val context = LocalContext.current
 
     val customColor = task.colorArgb?.let { Color(it) }
     val checkAccent = customColor ?: scheme.primary
-    val cardBg = when {
+
+    // Smooth progressive strike-off progress (0f = active, 1f = completed)
+    val initialProgress = remember(task.id) {
+        animProgressCache[task.id] ?: if (task.isCompleted) 1f else 0f
+    }
+    val completionProgressAnim = remember(task.id) { Animatable(initialProgress) }
+    val completionProgress = completionProgressAnim.value
+
+    LaunchedEffect(task.id, task.isCompleted) {
+        val target = if (task.isCompleted) 1f else 0f
+        if (completionProgressAnim.value != target) {
+            completionProgressAnim.animateTo(
+                targetValue = target,
+                animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
+            )
+        }
+        animProgressCache[task.id] = target
+    }
+
+    DisposableEffect(task.id) {
+        onDispose {
+            animProgressCache[task.id] = completionProgressAnim.value
+        }
+    }
+
+    val targetTitleColor = if (task.isCompleted) scheme.onSurfaceVariant else scheme.onSurface
+    val titleColor by animateColorAsState(
+        targetValue = targetTitleColor,
+        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+        label = "task_title_color_${task.id}"
+    )
+    val titleAlpha by animateFloatAsState(
+        targetValue = when {
+            task.isCompleted && highContrast -> 0.72f
+            task.isCompleted -> 0.52f
+            else -> 1f
+        },
+        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+        label = "task_title_alpha_${task.id}"
+    )
+    val metaAlpha by animateFloatAsState(
+        targetValue = if (task.isCompleted) (if (highContrast) 0.78f else 0.58f) else 1f,
+        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        label = "task_meta_alpha_${task.id}"
+    )
+    val checkFillColor by animateColorAsState(
+        targetValue = if (task.isCompleted) checkAccent else Color.Transparent,
+        animationSpec = spring(stiffness = 460f, dampingRatio = 0.76f),
+        label = "task_check_fill_${task.id}"
+    )
+    val checkBorderColor by animateColorAsState(
+        targetValue = when {
+            task.isCompleted -> checkAccent
+            customColor != null -> customColor
+            task.isPriority -> scheme.error
+            else -> scheme.outline
+        },
+        animationSpec = spring(stiffness = 460f, dampingRatio = 0.76f),
+        label = "task_check_border_${task.id}"
+    )
+    val circleScale by animateFloatAsState(
+        targetValue = if (task.isCompleted) 1f else 0.94f,
+        animationSpec = spring(stiffness = 520f, dampingRatio = 0.58f),
+        label = "task_circle_scale_${task.id}"
+    )
+    val checkMarkProgress by animateFloatAsState(
+        targetValue = if (task.isCompleted) 1f else 0f,
+        animationSpec = spring(stiffness = 420f, dampingRatio = 0.72f),
+        label = "task_check_mark_${task.id}"
+    )
+    val targetCardBg = when {
         customColor != null && !task.isCompleted -> androidx.compose.ui.graphics.lerp(
             scheme.surfaceContainer,
             customColor,
@@ -744,13 +852,23 @@ private fun TaskRowCard(
             customColor,
             0.05f
         )
-        else -> scheme.surfaceContainer.copy(alpha = if (task.isCompleted) 0.52f else 0.92f)
+        else -> scheme.surfaceContainer.copy(alpha = if (task.isCompleted) 0.72f else 0.92f)
     }
+    val cardBg by animateColorAsState(
+        targetValue = targetCardBg,
+        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        label = "task_card_bg_${task.id}"
+    )
     val cardBorder = when {
-        highContrast && customColor != null -> BorderStroke(1.5.dp, customColor.copy(alpha = if (task.isCompleted) 0.6f else 1f))
+        highContrast && customColor != null -> BorderStroke(1.5.dp, customColor.copy(alpha = if (task.isCompleted) 0.65f else 1f))
         highContrast -> BorderStroke(1.25.dp, scheme.outline)
         else -> null
     }
+    val strikeStrokeWidth = if (highContrast) 1.9.dp else 1.5.dp
+    val strikeColor = titleColor.copy(alpha = if (highContrast) 0.88f else 0.72f)
+    val checkStrokeColor = if (customColor != null) Color.White else scheme.onPrimary
+
+    var titleLayoutResult by remember(task.id, task.title) { mutableStateOf<TextLayoutResult?>(null) }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -758,7 +876,6 @@ private fun TaskRowCard(
         border = cardBorder,
         modifier = modifier
             .fillMaxWidth()
-            .alpha(if (task.isCompleted) 0.55f else 1f)
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .testTag("task_row_${task.id}")
@@ -776,7 +893,7 @@ private fun TaskRowCard(
                         .width(if (highContrast) 4.5.dp else 3.5.dp)
                         .height(28.dp)
                         .clip(CircleShape)
-                        .background(customColor.copy(alpha = if (task.isCompleted) 0.55f else 1f))
+                        .background(customColor.copy(alpha = metaAlpha))
                 )
             }
             Box(
@@ -785,7 +902,13 @@ private fun TaskRowCard(
                     .size(48.dp)
                     .clip(CircleShape)
                     .clickable {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        // Snapshot current progress before state changes so moved Timeline rows animate seamlessly.
+                        animProgressCache[task.id] = completionProgressAnim.value
+                        if (task.isCompleted) {
+                            TaskHaptics.playTaskUndoPulse(context, view, hapticsEnabled)
+                        } else {
+                            TaskHaptics.playTaskCompleteRumble(context, view, hapticsEnabled)
+                        }
                         onToggle(task.id)
                     }
                     .semantics {
@@ -796,27 +919,53 @@ private fun TaskRowCard(
                 Box(
                     modifier = Modifier
                         .size(22.dp)
+                        .graphicsLayer {
+                            scaleX = circleScale
+                            scaleY = circleScale
+                        }
                         .clip(CircleShape)
-                        .background(if (task.isCompleted) checkAccent else Color.Transparent)
+                        .background(checkFillColor)
                         .border(
                             width = if (highContrast) 2.5.dp else 2.dp,
-                            color = when {
-                                task.isCompleted -> checkAccent
-                                customColor != null -> customColor
-                                task.isPriority -> scheme.error
-                                else -> scheme.outline
-                            },
+                            color = checkBorderColor,
                             shape = CircleShape
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (task.isCompleted) {
-                        Icon(
-                            Icons.Rounded.Check,
-                            contentDescription = null,
-                            tint = if (customColor != null) Color.White else scheme.onPrimary,
-                            modifier = Modifier.size(14.dp)
-                        )
+                    Canvas(modifier = Modifier.size(14.dp)) {
+                        val p = checkMarkProgress.coerceIn(0f, 1f)
+                        if (p > 0.01f) {
+                            val start = Offset(size.width * 0.14f, size.height * 0.52f)
+                            val mid = Offset(size.width * 0.40f, size.height * 0.78f)
+                            val end = Offset(size.width * 0.88f, size.height * 0.24f)
+                            val firstSegFraction = 0.36f
+                            val path = Path().apply {
+                                moveTo(start.x, start.y)
+                                if (p <= firstSegFraction) {
+                                    val t = (p / firstSegFraction).coerceIn(0f, 1f)
+                                    lineTo(
+                                        start.x + (mid.x - start.x) * t,
+                                        start.y + (mid.y - start.y) * t
+                                    )
+                                } else {
+                                    lineTo(mid.x, mid.y)
+                                    val t = ((p - firstSegFraction) / (1f - firstSegFraction)).coerceIn(0f, 1f)
+                                    lineTo(
+                                        mid.x + (end.x - mid.x) * t,
+                                        mid.y + (end.y - mid.y) * t
+                                    )
+                                }
+                            }
+                            drawPath(
+                                path = path,
+                                color = checkStrokeColor.copy(alpha = (p * 1.4f).coerceIn(0f, 1f)),
+                                style = Stroke(
+                                    width = 2.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round
+                                )
+                            )
+                        }
                     }
                 }
             }
@@ -825,15 +974,46 @@ private fun TaskRowCard(
                 Text(
                     text = task.title,
                     style = MaterialTheme.typography.bodyMedium.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None
+                        fontWeight = FontWeight.SemiBold
                     ),
-                    color = if (task.isCompleted) scheme.onSurfaceVariant else scheme.onSurface,
+                    color = titleColor.copy(alpha = titleAlpha),
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { titleLayoutResult = it },
+                    modifier = Modifier.drawWithContent {
+                        drawContent()
+                        val layout = titleLayoutResult ?: return@drawWithContent
+                        val progress = completionProgress.coerceIn(0f, 1f)
+                        if (progress <= 0.001f) return@drawWithContent
+                        val lineCount = layout.lineCount
+                        if (lineCount <= 0) return@drawWithContent
+                        var totalWidth = 0f
+                        for (line in 0 until lineCount) {
+                            totalWidth += (layout.getLineRight(line) - layout.getLineLeft(line)).coerceAtLeast(0f)
+                        }
+                        if (totalWidth <= 0f) return@drawWithContent
+                        var remaining = totalWidth * progress
+                        val strokePx = strikeStrokeWidth.toPx()
+                        for (line in 0 until lineCount) {
+                            if (remaining <= 0f) break
+                            val left = layout.getLineLeft(line)
+                            val right = layout.getLineRight(line)
+                            val lineWidth = (right - left).coerceAtLeast(0f)
+                            if (lineWidth <= 0f) continue
+                            val drawLen = min(lineWidth, remaining)
+                            val y = (layout.getLineTop(line) + layout.getLineBottom(line)) / 2f
+                            drawLine(
+                                color = strikeColor,
+                                start = Offset(left, y),
+                                end = Offset(left + drawLen, y),
+                                strokeWidth = strokePx,
+                                cap = StrokeCap.Round
+                            )
+                            remaining -= lineWidth
+                        }
+                    }
                 )
                 val noteLinks = remember(task.notes) { TaskNoteLinks.parseNoteLinks(task.notes) }
-                val context = LocalContext.current
                 val metaParts = buildList {
                     if (showDateBadge) {
                         task.dueLocalDate()?.let { due ->

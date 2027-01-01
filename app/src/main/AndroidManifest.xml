@@ -109,13 +109,73 @@
         <receiver
             android:name=".widget.HabitWidgetReceiver"
             android:exported="true"
-            android:label="@string/app_name">
+            android:label="@string/widget_habit_focus_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/habit_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.TodayProgressWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_today_progress_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_today_progress_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.ContributionHeatmapWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_contribution_heatmap_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_contribution_heatmap_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.TodayHabitsStackWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_today_habits_stack_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_today_habits_stack_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.TodayTasksStackWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_today_tasks_stack_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_today_tasks_stack_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.SingleHabitGithubHeatmapWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_single_habit_github_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_single_habit_github_info" />
         </receiver>
 
         <receiver

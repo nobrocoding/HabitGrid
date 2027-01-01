@@ -17,7 +17,7 @@ import com.example.domain.ExceptionResolver
 import com.example.domain.StreakCalculator
 import com.example.domain.UnitCatalog
 import com.example.notifications.StreakExpiryNotifications
-import com.example.widget.HabitHeatmapWidget
+import com.example.widget.WidgetRefreshHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -131,7 +131,7 @@ class HabitQuickTileService : TileService() {
                 )
             }
         }
-        HabitHeatmapWidget.updateAll(appContext)
+        WidgetRefreshHelper.refreshAllWidgets(appContext)
         refreshTileState()
     }
 

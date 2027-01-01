@@ -15,6 +15,7 @@ import com.example.data.local.HabitEntity
 import com.example.data.local.HabitExceptionEntity
 import com.example.data.local.HabitLogEntity
 import com.example.data.local.HabitPolarity
+import com.example.data.local.HabitTimeOfDay
 import com.example.data.local.HabitWithLogs
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.ReviveCoinTransactionEntity
@@ -89,12 +90,14 @@ class HabitRepository(
 
     suspend fun upsertTaskList(list: TaskListEntity): Long {
         val clean = list.copy(name = list.name.trim().ifBlank { "Tasks" })
-        return if (clean.id == 0L) {
+        val savedId = if (clean.id == 0L) {
             dao.insertTaskList(clean)
         } else {
             dao.updateTaskList(clean)
             clean.id
         }
+        onDataMutated()
+        return savedId
     }
 
     suspend fun upsertTask(task: TaskEntity): Long {
@@ -112,6 +115,7 @@ class HabitRepository(
             dao.updateTask(clean)
             clean.id
         }
+        onDataMutated()
         return savedId
     }
 
@@ -126,16 +130,19 @@ class HabitRepository(
                 updatedAtMillis = now
             )
         )
+        onDataMutated()
         return next
     }
 
     suspend fun softDeleteTask(taskId: Long) {
         dao.softDeleteTask(taskId, System.currentTimeMillis())
+        onDataMutated()
     }
 
     suspend fun restoreTask(taskId: Long) {
         val existing = dao.getTaskById(taskId) ?: return
         dao.updateTask(existing.copy(isDeleted = false, updatedAtMillis = System.currentTimeMillis()))
+        onDataMutated()
     }
 
     suspend fun addException(
@@ -251,7 +258,8 @@ class HabitRepository(
         stackedAfterHabitId: Long? = null,
         quickStep: Double = 1.0,
         dailyTargetDecimal: Double? = null,
-        isHidden: Boolean = false
+        isHidden: Boolean = false,
+        timeOfDay: String = HabitTimeOfDay.ANYTIME.name
     ): Long {
         val nextSort = dao.getMaxSortOrder() + 1
         val safeDecimalTarget = if (trackingType == TrackingType.BINARY) null
@@ -297,7 +305,8 @@ class HabitRepository(
                 isHidden = isHidden,
                 stackedAfterHabitId = validParentId,
                 quickStep = if (trackingType == TrackingType.BINARY) 1.0 else safeQuickStep,
-                dailyTargetDecimal = storedDecimalTarget
+                dailyTargetDecimal = storedDecimalTarget,
+                timeOfDay = HabitTimeOfDay.fromName(timeOfDay).name
             )
         )
         onDataMutated()
@@ -360,7 +369,8 @@ class HabitRepository(
                 quickStep = safeQuickStep,
                 unit = if (habit.trackingType == TrackingType.BINARY) "" else habit.unit.trim(),
                 reminderEnabled = habit.reminderEnabled && habit.scheduledHour != null && habit.scheduledMinute != null,
-                stackedAfterHabitId = safeParentId
+                stackedAfterHabitId = safeParentId,
+                timeOfDay = HabitTimeOfDay.fromName(habit.timeOfDay).name
             )
         )
         onDataMutated()
@@ -387,8 +397,41 @@ class HabitRepository(
         onDataMutated()
     }
 
+    suspend fun countEligibleForTimeOfDayAutoAssign(): Int {
+        return dao.getAllHabits().count { habit ->
+            !habit.isArchived &&
+                !habit.isHidden &&
+                habit.timeOfDayBucket() == HabitTimeOfDay.ANYTIME &&
+                habit.scheduledHour != null &&
+                habit.scheduledMinute != null
+        }
+    }
+
+    /**
+     * Auto-assigns Time-of-Day buckets strictly for non-archived, non-hidden habits that are
+     * still set to ANYTIME and have a reminder time configured. Never overwrites manual picks.
+     */
+    suspend fun autoAssignTimeOfDayFromReminders(): Int {
+        val candidates = dao.getAllHabits().filter { habit ->
+            !habit.isArchived &&
+                !habit.isHidden &&
+                habit.timeOfDayBucket() == HabitTimeOfDay.ANYTIME &&
+                habit.scheduledHour != null &&
+                habit.scheduledMinute != null
+        }
+        candidates.forEach { habit ->
+            val bucket = HabitTimeOfDay.fromHour(habit.scheduledHour!!).name
+            dao.updateHabitTimeOfDay(habit.id, bucket)
+        }
+        if (candidates.isNotEmpty()) {
+            onDataMutated()
+        }
+        return candidates.size
+    }
+
     suspend fun setTaskHidden(taskId: Long, hidden: Boolean) {
         dao.setTaskHidden(taskId, hidden)
+        onDataMutated()
     }
 
     /**
@@ -658,7 +701,8 @@ class HabitRepository(
                     quickStep = h.effectiveQuickStep(),
                     dailyTargetDecimal = h.dailyTargetDecimal,
                     isHidden = h.isHidden,
-                    reminderStyleOverride = h.reminderStyleOverride
+                    reminderStyleOverride = h.reminderStyleOverride,
+                    timeOfDay = HabitTimeOfDay.fromName(h.timeOfDay).name
                 )
             },
             logs = logs.map { l ->
@@ -748,7 +792,8 @@ class HabitRepository(
                 alarmShowReviveCoinProgress = prefs.alarmShowReviveCoinProgress,
                 alarmShowAmbientGlow = prefs.alarmShowAmbientGlow,
                 alarmRemindLaterMinutes = prefs.alarmRemindLaterMinutes,
-                alarmSnoozeMinutes = prefs.alarmSnoozeMinutes
+                alarmSnoozeMinutes = prefs.alarmSnoozeMinutes,
+                groupHabitsByTimeOfDay = prefs.groupHabitsByTimeOfDay
             ),
             exportedGeminiApiKey = optionalKey
         )
@@ -834,7 +879,8 @@ class HabitRepository(
                     quickStep = if (bh.quickStep > 0.0) bh.quickStep else 1.0,
                     dailyTargetDecimal = bh.dailyTargetDecimal?.takeIf { it > 0.0 },
                     isHidden = bh.isHidden,
-                    reminderStyleOverride = bh.reminderStyleOverride
+                    reminderStyleOverride = bh.reminderStyleOverride,
+                    timeOfDay = HabitTimeOfDay.fromName(bh.timeOfDay).name
                 )
             }
             val incomingLogs = payload.logs.mapNotNull { bl ->

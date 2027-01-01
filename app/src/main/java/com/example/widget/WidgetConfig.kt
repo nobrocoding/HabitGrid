@@ -3,179 +3,121 @@ package com.example.widget
 import kotlinx.serialization.Serializable
 
 /**
- * High-level starting layout presets for per-habit Home Screen Widgets.
- * Selecting a preset pre-fills the individual visibility toggles so users can
- * further customize any combination they like.
+ * Clean Material 3 Expressive (v2) Home Screen Widget suite matching the Pixel-style render:
+ * 1. Habit Focus (2×2)
+ * 2. Today Progress (2×2)
+ * 3. Contribution Heatmap (4×2, resizable)
+ * 4. Today Stack (4×2 – 4×3) — Habits & Tasks variants
  */
-@Serializable
-enum class WidgetPreset(
-    val label: String,
-    val shortLabel: String,
+enum class WidgetKind(
+    val displayTitle: String,
+    val shortTitle: String,
     val description: String,
-    val defaultShowName: Boolean,
-    val defaultShowIcon: Boolean,
-    val defaultShowStreak: Boolean,
-    val defaultShowQuickLog: Boolean,
-    val defaultShowTodayOutline: Boolean
+    val defaultSizeLabel: String,
+    val supportsHabitPicker: Boolean,
+    val supportsAllHabitsOption: Boolean,
+    val supportsStackVariant: Boolean
 ) {
-    GRID_ONLY(
-        label = "Grid Only",
-        shortLabel = "Grid",
-        description = "Pure heatmap grid",
-        defaultShowName = false,
-        defaultShowIcon = false,
-        defaultShowStreak = false,
-        defaultShowQuickLog = false,
-        defaultShowTodayOutline = true
+    HABIT_FOCUS(
+        displayTitle = "Habit Focus",
+        shortTitle = "Habit Focus",
+        description = "2×2 · Bold tonal habit card with streak & check-in",
+        defaultSizeLabel = "2×2",
+        supportsHabitPicker = true,
+        supportsAllHabitsOption = false,
+        supportsStackVariant = false
     ),
-    GRID_NAME(
-        label = "Grid + Name",
-        shortLabel = "Name",
-        description = "Title & icon with grid",
-        defaultShowName = true,
-        defaultShowIcon = true,
-        defaultShowStreak = false,
-        defaultShowQuickLog = false,
-        defaultShowTodayOutline = true
+    TODAY_PROGRESS(
+        displayTitle = "Today Progress",
+        shortTitle = "Today Progress",
+        description = "2×2 · Daily percentage, pill bar & Revive Coins",
+        defaultSizeLabel = "2×2",
+        supportsHabitPicker = false,
+        supportsAllHabitsOption = false,
+        supportsStackVariant = false
     ),
-    GRID_STREAK(
-        label = "Grid + Streak",
-        shortLabel = "Streak",
-        description = "Flame streak badge & grid",
-        defaultShowName = false,
-        defaultShowIcon = false,
-        defaultShowStreak = true,
-        defaultShowQuickLog = false,
-        defaultShowTodayOutline = true
+    CONTRIBUTION_HEATMAP(
+        displayTitle = "Contribution Heatmap",
+        shortTitle = "Heatmap",
+        description = "4×2 · Chunky 14×4 grid (Last 8 weeks)",
+        defaultSizeLabel = "4×2",
+        supportsHabitPicker = true,
+        supportsAllHabitsOption = true,
+        supportsStackVariant = false
     ),
-    FULL_CARD(
-        label = "Full Card",
-        shortLabel = "Full",
-        description = "All customizable controls",
-        defaultShowName = true,
-        defaultShowIcon = true,
-        defaultShowStreak = true,
-        defaultShowQuickLog = true,
-        defaultShowTodayOutline = true
+    TODAY_HABITS_STACK(
+        displayTitle = "Today's Habits",
+        shortTitle = "Today's Habits",
+        description = "4×2 – 4×3 · Tonal pill rows with 1-tap check-in",
+        defaultSizeLabel = "4×2",
+        supportsHabitPicker = false,
+        supportsAllHabitsOption = false,
+        supportsStackVariant = true
+    ),
+    TODAY_TASKS_STACK(
+        displayTitle = "Today's Tasks",
+        shortTitle = "Today's Tasks",
+        description = "4×2 – 4×3 · Due today tasks with 1-tap check-off",
+        defaultSizeLabel = "4×2",
+        supportsHabitPicker = false,
+        supportsAllHabitsOption = false,
+        supportsStackVariant = true
+    ),
+    SINGLE_HABIT_GITHUB_HEATMAP(
+        displayTitle = "Single-Habit Heatmap",
+        shortTitle = "Habit Heatmap",
+        description = "4×2 – 4×3 · Per-habit GitHub-style contribution grid",
+        defaultSizeLabel = "4×2 – 4×3",
+        supportsHabitPicker = true,
+        supportsAllHabitsOption = false,
+        supportsStackVariant = false
     )
 }
 
 @Serializable
-enum class WidgetGridRange(val weekCount: Int, val label: String) {
-    WEEKS_4(4, "4w"),
-    WEEKS_8(8, "8w"),
-    WEEKS_12(12, "12w"),
-    AUTO(0, "Auto")
+enum class TodayStackVariant(val label: String) {
+    HABITS("Habits"),
+    TASKS("Tasks")
 }
 
+/**
+ * Background style chosen per-widget. Legacy `SOLID` is kept for backward compatibility
+ * with already-saved widget configs and resolves identically to [MATCH_APP_THEME].
+ */
 @Serializable
 enum class WidgetBackgroundStyle(val label: String) {
-    SOLID("Solid"),
-    TRANSLUCENT("Frosted")
+    MATCH_APP_THEME("App Theme"),
+    LIGHT("Light"),
+    DARK("Dark"),
+    TRANSLUCENT("Translucent"),
+    SOLID("App Theme");
+
+    fun normalized(): WidgetBackgroundStyle = if (this == SOLID) MATCH_APP_THEME else this
+
+    companion object {
+        val selectableEntries: List<WidgetBackgroundStyle> = listOf(
+            MATCH_APP_THEME,
+            LIGHT,
+            DARK,
+            TRANSLUCENT
+        )
+    }
 }
 
 @Serializable
 data class WidgetConfig(
-    val habitId: Long,
-    val preset: WidgetPreset = WidgetPreset.FULL_CARD,
-    val showName: Boolean = true,
-    val showIcon: Boolean = true,
-    val showStreak: Boolean = true,
-    val showQuickLog: Boolean = true,
-    val showTodayOutline: Boolean = true,
-    val gridRange: WidgetGridRange = WidgetGridRange.AUTO,
-    val backgroundStyle: WidgetBackgroundStyle = WidgetBackgroundStyle.SOLID
+    val habitId: Long = -1L,
+    /** Nullable target habit ID (null = "All Habits" for Contribution Heatmap). */
+    val targetHabitId: Long? = null,
+    val backgroundStyle: WidgetBackgroundStyle = WidgetBackgroundStyle.MATCH_APP_THEME,
+    /** Optional variant override for Today Stack widgets. Null uses the receiver default. */
+    val stackVariant: TodayStackVariant? = null
 ) {
-    val hasAnyHeaderElement: Boolean
-        get() = showName || showIcon || showStreak || showQuickLog
+    val effectiveBackgroundStyle: WidgetBackgroundStyle
+        get() = backgroundStyle.normalized()
 
-    fun applyPreset(target: WidgetPreset): WidgetConfig = copy(
-        preset = target,
-        showName = target.defaultShowName,
-        showIcon = target.defaultShowIcon,
-        showStreak = target.defaultShowStreak,
-        showQuickLog = target.defaultShowQuickLog,
-        showTodayOutline = target.defaultShowTodayOutline
-    )
+    fun resolvedHeatmapHabitId(): Long? = targetHabitId?.takeIf { it > 0L }
 
-    /**
-     * Resolves matching preset automatically if user toggles match one cleanly;
-     * otherwise falls back to [WidgetPreset.FULL_CARD] (customizable card).
-     */
-    fun withSyncedPreset(): WidgetConfig {
-        val matched = WidgetPreset.entries.firstOrNull { p ->
-            p.defaultShowName == showName &&
-                p.defaultShowIcon == showIcon &&
-                p.defaultShowStreak == showStreak &&
-                p.defaultShowQuickLog == showQuickLog
-        }
-        return copy(preset = matched ?: WidgetPreset.FULL_CARD)
-    }
-
-    companion object {
-        fun fromPreset(habitId: Long, preset: WidgetPreset = WidgetPreset.FULL_CARD): WidgetConfig =
-            WidgetConfig(habitId = habitId).applyPreset(preset)
-    }
-}
-
-/**
- * Computed square-tile geometry guaranteeing tiles stay evenly rounded squares
- * without stretching or clipping at any widget size.
- */
-data class WidgetGridMetrics(
-    val weekCount: Int,
-    val tileDp: Float,
-    val spacingDp: Float,
-    val cornerRadiusDp: Float,
-    val gridWidthDp: Float,
-    val gridHeightDp: Float
-)
-
-object WidgetGridMetricsCalculator {
-    private const val ROWS = 7
-    private const val GAP_RATIO = 0.24f
-    private const val CORNER_RATIO = 0.24f
-    private const val MIN_AUTO_TILE_DP = 7.5f
-    private const val MAX_AUTO_TILE_DP = 24f
-    private const val MIN_AUTO_WEEKS = 4
-    private const val MAX_AUTO_WEEKS = 24
-
-    fun compute(
-        availableWidthDp: Float,
-        availableHeightDp: Float,
-        gridRange: WidgetGridRange
-    ): WidgetGridMetrics {
-        val safeW = availableWidthDp.coerceAtLeast(48f)
-        val safeH = availableHeightDp.coerceAtLeast(48f)
-        val rowSpan = ROWS + (ROWS - 1) * GAP_RATIO
-
-        val resolvedWeeks: Int
-        val tileDp: Float
-        if (gridRange == WidgetGridRange.AUTO) {
-            val heightDrivenTile = (safeH / rowSpan).coerceIn(MIN_AUTO_TILE_DP, MAX_AUTO_TILE_DP)
-            val gapForTile = heightDrivenTile * GAP_RATIO
-            val fitCols = ((safeW + gapForTile) / (heightDrivenTile + gapForTile)).toInt()
-            resolvedWeeks = fitCols.coerceIn(MIN_AUTO_WEEKS, MAX_AUTO_WEEKS)
-            val colSpan = resolvedWeeks + (resolvedWeeks - 1) * GAP_RATIO
-            tileDp = minOf(safeW / colSpan, safeH / rowSpan).coerceAtLeast(4f)
-        } else {
-            resolvedWeeks = gridRange.weekCount.coerceAtLeast(1)
-            val colSpan = resolvedWeeks + (resolvedWeeks - 1) * GAP_RATIO
-            tileDp = minOf(safeW / colSpan, safeH / rowSpan).coerceAtLeast(4f)
-        }
-
-        val spacingDp = tileDp * GAP_RATIO
-        val cornerRadiusDp = (tileDp * CORNER_RATIO).coerceAtLeast(1.5f)
-        val gridWidthDp = resolvedWeeks * tileDp + (resolvedWeeks - 1).coerceAtLeast(0) * spacingDp
-        val gridHeightDp = ROWS * tileDp + (ROWS - 1) * spacingDp
-
-        return WidgetGridMetrics(
-            weekCount = resolvedWeeks,
-            tileDp = tileDp,
-            spacingDp = spacingDp,
-            cornerRadiusDp = cornerRadiusDp,
-            gridWidthDp = gridWidthDp,
-            gridHeightDp = gridHeightDp
-        )
-    }
+    fun resolvedStackVariant(defaultVariant: TodayStackVariant): TodayStackVariant =
+        stackVariant ?: defaultVariant
 }

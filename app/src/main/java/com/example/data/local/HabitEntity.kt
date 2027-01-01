@@ -32,6 +32,42 @@ enum class HabitPolarity(val label: String) {
     QUIT("Quit / Avoid")
 }
 
+@Serializable
+enum class HabitTimeOfDay(
+    val label: String,
+    val timeRangeLabel: String
+) {
+    MORNING("Morning", "5 AM – 12 PM"),
+    AFTERNOON("Afternoon", "12 PM – 5 PM"),
+    EVENING("Evening", "5 PM – 9 PM"),
+    NIGHT("Night", "9 PM – 12 AM"),
+    MIDNIGHT("Midnight", "12 AM – 5 AM"),
+    ANYTIME("Anytime", "Flexible");
+
+    companion object {
+        val sectionOrder: List<HabitTimeOfDay> = listOf(
+            MORNING, AFTERNOON, EVENING, NIGHT, MIDNIGHT, ANYTIME
+        )
+
+        val editorOrder: List<HabitTimeOfDay> = listOf(
+            ANYTIME, MORNING, AFTERNOON, EVENING, NIGHT, MIDNIGHT
+        )
+
+        fun fromName(name: String?): HabitTimeOfDay =
+            entries.firstOrNull { it.name.equals(name?.trim(), ignoreCase = true) } ?: ANYTIME
+
+        fun fromHour(hour: Int): HabitTimeOfDay = when (Math.floorMod(hour, 24)) {
+            in 5..11 -> MORNING
+            in 12..16 -> AFTERNOON
+            in 17..20 -> EVENING
+            in 21..23 -> NIGHT
+            else -> MIDNIGHT
+        }
+
+        fun current(now: LocalTime = LocalTime.now()): HabitTimeOfDay = fromHour(now.hour)
+    }
+}
+
 private val habitTimeFormatter = DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault())
 
 @Entity(tableName = "habits")
@@ -69,8 +105,12 @@ data class HabitEntity(
     /** When true, excluded from main lists, stats, Wrapped, widgets, tiles, AI, and all alarms. */
     val isHidden: Boolean = false,
     /** Per-item reminder override: DEFAULT, NOTIFICATION, ALARM, or MUTED. */
-    val reminderStyleOverride: String = "DEFAULT"
+    val reminderStyleOverride: String = "DEFAULT",
+    /** Optional time-of-day grouping bucket: MORNING, AFTERNOON, EVENING, NIGHT, MIDNIGHT, or ANYTIME. */
+    val timeOfDay: String = HabitTimeOfDay.ANYTIME.name
 ) {
+    fun timeOfDayBucket(): HabitTimeOfDay = HabitTimeOfDay.fromName(timeOfDay)
+
     fun effectiveDailyTarget(): Double =
         if (trackingType == TrackingType.BINARY) 1.0
         else dailyTargetDecimal?.takeIf { it > 0.0 } ?: dailyTarget.coerceAtLeast(1).toDouble()

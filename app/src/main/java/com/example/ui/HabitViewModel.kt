@@ -129,6 +129,9 @@ class HabitViewModel(
     private val _snackbarEvents = MutableSharedFlow<String>()
     val snackbarEvents = _snackbarEvents.asSharedFlow()
 
+    private val _timeOfDayAutoSortPromptEvents = MutableSharedFlow<Int>()
+    val timeOfDayAutoSortPromptEvents = _timeOfDayAutoSortPromptEvents.asSharedFlow()
+
     private val _coinEarnedEvents = MutableSharedFlow<CoinRewardEvent>()
     val coinEarnedEvents = _coinEarnedEvents.asSharedFlow()
 
@@ -601,7 +604,8 @@ class HabitViewModel(
         stackedAfterHabitId: Long? = null,
         quickStep: Double = 1.0,
         dailyTargetDecimal: Double? = null,
-        isHidden: Boolean = false
+        isHidden: Boolean = false,
+        timeOfDay: String = com.example.data.local.HabitTimeOfDay.ANYTIME.name
     ) {
         viewModelScope.launch {
             repository.createHabit(
@@ -622,7 +626,8 @@ class HabitViewModel(
                 stackedAfterHabitId = stackedAfterHabitId,
                 quickStep = quickStep,
                 dailyTargetDecimal = dailyTargetDecimal,
-                isHidden = isHidden
+                isHidden = isHidden,
+                timeOfDay = timeOfDay
             )
             _snackbarEvents.emit(if (isHidden) "Hidden habit created" else "Habit created")
         }
@@ -722,6 +727,26 @@ class HabitViewModel(
 
     fun setHapticsEnabled(enabled: Boolean) {
         viewModelScope.launch { preferencesRepository.setHapticsEnabled(enabled) }
+    }
+
+    fun setHapticProfile(profile: com.example.haptics.HapticProfile) {
+        viewModelScope.launch { preferencesRepository.setHapticProfile(profile) }
+    }
+
+    fun setHapticIntensity(intensity: Float) {
+        viewModelScope.launch { preferencesRepository.setHapticIntensity(intensity) }
+    }
+
+    fun setHapticPulseLength(length: com.example.haptics.HapticPulseLength) {
+        viewModelScope.launch { preferencesRepository.setHapticPulseLength(length) }
+    }
+
+    fun setHapticDoublePulseConfirm(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setHapticDoublePulseConfirm(enabled) }
+    }
+
+    fun setHapticActionEnabled(action: com.example.haptics.HapticAction, enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setHapticActionEnabled(action, enabled) }
     }
 
     fun bindAppContext(context: Context) {
@@ -1167,6 +1192,38 @@ class HabitViewModel(
     fun reorderHabits(orderedIds: List<Long>) {
         viewModelScope.launch {
             repository.reorderHabits(orderedIds)
+        }
+    }
+
+    fun setGroupHabitsByTimeOfDay(enabled: Boolean) {
+        viewModelScope.launch {
+            val prefsSnapshot = preferencesRepository.getPreferences()
+            preferencesRepository.setGroupHabitsByTimeOfDay(enabled)
+            if (enabled && !prefsSnapshot.timeOfDayAutoSortPromptShown) {
+                val eligibleCount = repository.countEligibleForTimeOfDayAutoAssign()
+                preferencesRepository.setTimeOfDayAutoSortPromptShown(true)
+                if (eligibleCount > 0) {
+                    _timeOfDayAutoSortPromptEvents.emit(eligibleCount)
+                }
+            }
+        }
+    }
+
+    fun toggleTimeOfDaySectionCollapsed(bucket: com.example.data.local.HabitTimeOfDay) {
+        viewModelScope.launch {
+            preferencesRepository.toggleTimeOfDaySectionCollapsed(bucket)
+        }
+    }
+
+    fun autoAssignTimeOfDayFromReminders() {
+        viewModelScope.launch {
+            val updated = repository.autoAssignTimeOfDayFromReminders()
+            val message = when (updated) {
+                0 -> "No Anytime habits with reminder times found"
+                1 -> "Assigned 1 habit by reminder time"
+                else -> "Assigned $updated habits by reminder time"
+            }
+            _snackbarEvents.emit(message)
         }
     }
 

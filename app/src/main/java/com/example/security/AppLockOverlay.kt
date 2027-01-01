@@ -23,11 +23,14 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Pin
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,6 +58,7 @@ import com.example.ui.theme.LocalIsDarkTheme
 fun AppLockOverlay(
     errorMessage: String?,
     onUnlockClick: () -> Unit,
+    onUseDevicePinClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isDark = LocalIsDarkTheme.current
@@ -176,15 +180,41 @@ fun AppLockOverlay(
                         .testTag("app_lock_unlock_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.LockOpen,
+                        imageVector = if (!errorMessage.isNullOrBlank()) Icons.Rounded.Fingerprint else Icons.Rounded.LockOpen,
                         contentDescription = null,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Unlock",
+                        text = if (!errorMessage.isNullOrBlank()) "Try Again" else "Unlock",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                     )
+                }
+
+                if (onUseDevicePinClick != null) {
+                    OutlinedButton(
+                        onClick = onUseDevicePinClick,
+                        shape = CircleShape,
+                        border = BorderStroke(
+                            width = if (highContrast) 1.5.dp else 1.dp,
+                            color = if (highContrast) scheme.outline else scheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("app_lock_use_pin_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Pin,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Use Device PIN",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
                 }
             }
         }

@@ -51,7 +51,11 @@ object CelebrationFeedback {
         val allowSound = preferences.celebrationSoundEnabled && ringerMode == AudioManager.RINGER_MODE_NORMAL
 
         if (allowHaptics) {
-            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+            com.example.haptics.HapticsEngine.playMilestone(
+                context = context,
+                view = view,
+                settings = preferences.toHapticSettings()
+            )
         }
         if (allowSound) {
             withContext(Dispatchers.Default) {

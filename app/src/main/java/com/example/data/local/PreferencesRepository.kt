@@ -5,12 +5,17 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.ai.GeminiModelOption
 import com.example.domain.UnitCatalog
+import com.example.haptics.HapticAction
+import com.example.haptics.HapticProfile
+import com.example.haptics.HapticPulseLength
+import com.example.haptics.HapticSettings
 import com.example.widget.WidgetConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -180,8 +185,39 @@ data class UserPreferences(
     val alarmShowReviveCoinProgress: Boolean = true,
     val alarmShowAmbientGlow: Boolean = true,
     val alarmRemindLaterMinutes: Int = 30,
-    val alarmSnoozeMinutes: Int = 10
-)
+    val alarmSnoozeMinutes: Int = 10,
+    // Optional Time-of-Day Grouping (OFF by default)
+    val groupHabitsByTimeOfDay: Boolean = false,
+    val collapsedTimeOfDaySections: Set<String> = emptySet(),
+    val timeOfDayAutoSortPromptShown: Boolean = false,
+    // Advanced Haptics customization (never affects Alarms or Streak Expiry notifications)
+    val hapticProfileName: String = HapticProfile.RUMBLE.name,
+    val hapticIntensity: Float = 0.85f,
+    val hapticPulseLengthName: String = HapticPulseLength.BALANCED.name,
+    val hapticDoublePulseConfirm: Boolean = true,
+    val hapticHabitCheckInEnabled: Boolean = true,
+    val hapticTaskCompleteEnabled: Boolean = true,
+    val hapticTaskUndoEnabled: Boolean = true,
+    val hapticMilestoneEnabled: Boolean = true,
+    val hapticDragReorderEnabled: Boolean = true,
+    val hapticNavPillsEnabled: Boolean = true,
+    val hapticWrappedEnabled: Boolean = true
+) {
+    fun toHapticSettings(): HapticSettings = HapticSettings(
+        enabled = hapticsEnabled,
+        profile = HapticProfile.fromName(hapticProfileName),
+        intensity = hapticIntensity.coerceIn(HapticSettings.MIN_INTENSITY, HapticSettings.MAX_INTENSITY),
+        pulseLength = HapticPulseLength.fromName(hapticPulseLengthName),
+        doublePulseConfirm = hapticDoublePulseConfirm,
+        habitCheckInEnabled = hapticHabitCheckInEnabled,
+        taskCompleteEnabled = hapticTaskCompleteEnabled,
+        taskUndoEnabled = hapticTaskUndoEnabled,
+        milestoneRewardEnabled = hapticMilestoneEnabled,
+        dragReorderEnabled = hapticDragReorderEnabled,
+        navAndPillsEnabled = hapticNavPillsEnabled,
+        wrappedTransitionsEnabled = hapticWrappedEnabled
+    )
+}
 
 class PreferencesRepository(
     private val context: Context,
@@ -270,6 +306,22 @@ class PreferencesRepository(
         val ALARM_SHOW_AMBIENT_GLOW = booleanPreferencesKey("alarm_show_ambient_glow")
         val ALARM_REMIND_LATER_MIN = intPreferencesKey("alarm_remind_later_minutes")
         val ALARM_SNOOZE_MIN = intPreferencesKey("alarm_snooze_minutes")
+
+        val GROUP_HABITS_BY_TIME_OF_DAY = booleanPreferencesKey("group_habits_by_time_of_day")
+        val COLLAPSED_TIME_OF_DAY_SECTIONS = stringPreferencesKey("collapsed_time_of_day_sections")
+        val TIME_OF_DAY_AUTO_SORT_PROMPT_SHOWN = booleanPreferencesKey("time_of_day_auto_sort_prompt_shown")
+
+        val HAPTIC_PROFILE = stringPreferencesKey("haptic_profile")
+        val HAPTIC_INTENSITY = floatPreferencesKey("haptic_intensity")
+        val HAPTIC_PULSE_LENGTH = stringPreferencesKey("haptic_pulse_length")
+        val HAPTIC_DOUBLE_PULSE = booleanPreferencesKey("haptic_double_pulse_confirm")
+        val HAPTIC_HABIT_CHECK_IN = booleanPreferencesKey("haptic_habit_check_in")
+        val HAPTIC_TASK_COMPLETE = booleanPreferencesKey("haptic_task_complete")
+        val HAPTIC_TASK_UNDO = booleanPreferencesKey("haptic_task_undo")
+        val HAPTIC_MILESTONE = booleanPreferencesKey("haptic_milestone")
+        val HAPTIC_DRAG_REORDER = booleanPreferencesKey("haptic_drag_reorder")
+        val HAPTIC_NAV_PILLS = booleanPreferencesKey("haptic_nav_pills")
+        val HAPTIC_WRAPPED = booleanPreferencesKey("haptic_wrapped")
 
         fun widgetHabitId(appWidgetId: Int) = longPreferencesKey("widget_habit_$appWidgetId")
         fun widgetConfigJson(appWidgetId: Int) = stringPreferencesKey("widget_config_$appWidgetId")
@@ -379,7 +431,27 @@ class PreferencesRepository(
             alarmShowReviveCoinProgress = prefs[Keys.ALARM_SHOW_REVIVE_COIN] ?: true,
             alarmShowAmbientGlow = prefs[Keys.ALARM_SHOW_AMBIENT_GLOW] ?: true,
             alarmRemindLaterMinutes = (prefs[Keys.ALARM_REMIND_LATER_MIN] ?: 30).coerceIn(5, 180),
-            alarmSnoozeMinutes = (prefs[Keys.ALARM_SNOOZE_MIN] ?: 10).coerceIn(1, 60)
+            alarmSnoozeMinutes = (prefs[Keys.ALARM_SNOOZE_MIN] ?: 10).coerceIn(1, 60),
+            groupHabitsByTimeOfDay = prefs[Keys.GROUP_HABITS_BY_TIME_OF_DAY] ?: false,
+            collapsedTimeOfDaySections = prefs[Keys.COLLAPSED_TIME_OF_DAY_SECTIONS]
+                ?.split(",")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toSet()
+                ?: emptySet(),
+            timeOfDayAutoSortPromptShown = prefs[Keys.TIME_OF_DAY_AUTO_SORT_PROMPT_SHOWN] ?: false,
+            hapticProfileName = HapticProfile.fromName(prefs[Keys.HAPTIC_PROFILE]).name,
+            hapticIntensity = (prefs[Keys.HAPTIC_INTENSITY] ?: 0.85f)
+                .coerceIn(HapticSettings.MIN_INTENSITY, HapticSettings.MAX_INTENSITY),
+            hapticPulseLengthName = HapticPulseLength.fromName(prefs[Keys.HAPTIC_PULSE_LENGTH]).name,
+            hapticDoublePulseConfirm = prefs[Keys.HAPTIC_DOUBLE_PULSE] ?: true,
+            hapticHabitCheckInEnabled = prefs[Keys.HAPTIC_HABIT_CHECK_IN] ?: true,
+            hapticTaskCompleteEnabled = prefs[Keys.HAPTIC_TASK_COMPLETE] ?: true,
+            hapticTaskUndoEnabled = prefs[Keys.HAPTIC_TASK_UNDO] ?: true,
+            hapticMilestoneEnabled = prefs[Keys.HAPTIC_MILESTONE] ?: true,
+            hapticDragReorderEnabled = prefs[Keys.HAPTIC_DRAG_REORDER] ?: true,
+            hapticNavPillsEnabled = prefs[Keys.HAPTIC_NAV_PILLS] ?: true,
+            hapticWrappedEnabled = prefs[Keys.HAPTIC_WRAPPED] ?: true
         )
     }
 
@@ -608,6 +680,38 @@ class PreferencesRepository(
         context.dataStore.edit { it[Keys.HAPTICS_ENABLED] = enabled }
     }
 
+    suspend fun setHapticProfile(profile: HapticProfile) {
+        context.dataStore.edit { it[Keys.HAPTIC_PROFILE] = profile.name }
+    }
+
+    suspend fun setHapticIntensity(intensity: Float) {
+        context.dataStore.edit {
+            it[Keys.HAPTIC_INTENSITY] = intensity.coerceIn(HapticSettings.MIN_INTENSITY, HapticSettings.MAX_INTENSITY)
+        }
+    }
+
+    suspend fun setHapticPulseLength(length: HapticPulseLength) {
+        context.dataStore.edit { it[Keys.HAPTIC_PULSE_LENGTH] = length.name }
+    }
+
+    suspend fun setHapticDoublePulseConfirm(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.HAPTIC_DOUBLE_PULSE] = enabled }
+    }
+
+    suspend fun setHapticActionEnabled(action: HapticAction, enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            when (action) {
+                HapticAction.HABIT_CHECK_IN -> prefs[Keys.HAPTIC_HABIT_CHECK_IN] = enabled
+                HapticAction.TASK_COMPLETE -> prefs[Keys.HAPTIC_TASK_COMPLETE] = enabled
+                HapticAction.TASK_UNDO -> prefs[Keys.HAPTIC_TASK_UNDO] = enabled
+                HapticAction.MILESTONE_REWARD -> prefs[Keys.HAPTIC_MILESTONE] = enabled
+                HapticAction.DRAG_REORDER -> prefs[Keys.HAPTIC_DRAG_REORDER] = enabled
+                HapticAction.NAV_AND_PILLS -> prefs[Keys.HAPTIC_NAV_PILLS] = enabled
+                HapticAction.WRAPPED_TRANSITIONS -> prefs[Keys.HAPTIC_WRAPPED] = enabled
+            }
+        }
+    }
+
     suspend fun applyBackupPreferences(backup: BackupPreferences) {
         context.dataStore.edit { prefs ->
             backup.themeMode?.let { name ->
@@ -664,6 +768,7 @@ class PreferencesRepository(
             backup.alarmShowAmbientGlow?.let { prefs[Keys.ALARM_SHOW_AMBIENT_GLOW] = it }
             backup.alarmRemindLaterMinutes?.let { prefs[Keys.ALARM_REMIND_LATER_MIN] = it.coerceIn(5, 180) }
             backup.alarmSnoozeMinutes?.let { prefs[Keys.ALARM_SNOOZE_MIN] = it.coerceIn(1, 60) }
+            backup.groupHabitsByTimeOfDay?.let { prefs[Keys.GROUP_HABITS_BY_TIME_OF_DAY] = it }
         }
         onWidgetPrefsMutated?.invoke()
     }
@@ -674,6 +779,7 @@ class PreferencesRepository(
 
     suspend fun setTasksFeatureEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.TASKS_FEATURE_ENABLED] = enabled }
+        onWidgetPrefsMutated?.invoke()
     }
 
     suspend fun setAssistantShortcutsEnabled(enabled: Boolean) {
@@ -749,6 +855,29 @@ class PreferencesRepository(
 
     suspend fun setAlarmSnoozeMinutes(minutes: Int) {
         context.dataStore.edit { it[Keys.ALARM_SNOOZE_MIN] = minutes.coerceIn(1, 60) }
+    }
+
+    suspend fun setGroupHabitsByTimeOfDay(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.GROUP_HABITS_BY_TIME_OF_DAY] = enabled }
+    }
+
+    suspend fun toggleTimeOfDaySectionCollapsed(bucket: HabitTimeOfDay) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.COLLAPSED_TIME_OF_DAY_SECTIONS]
+                ?.split(",")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toMutableSet()
+                ?: mutableSetOf()
+            if (!current.add(bucket.name)) {
+                current.remove(bucket.name)
+            }
+            prefs[Keys.COLLAPSED_TIME_OF_DAY_SECTIONS] = current.sorted().joinToString(",")
+        }
+    }
+
+    suspend fun setTimeOfDayAutoSortPromptShown(shown: Boolean) {
+        context.dataStore.edit { it[Keys.TIME_OF_DAY_AUTO_SORT_PROMPT_SHOWN] = shown }
     }
 
     suspend fun setAppLockEnabled(enabled: Boolean) {

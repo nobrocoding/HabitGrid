@@ -75,7 +75,12 @@ fun SettingsScreen(
     onTasksFeatureEnabledChange: (Boolean) -> Unit = {},
     onAssistantShortcutsEnabledChange: (Boolean) -> Unit = {},
     onOpenPrivateVault: () -> Unit = {},
-    alertCallbacks: com.example.ui.screens.AlertSettingsCallbacks = com.example.ui.screens.AlertSettingsCallbacks()
+    alertCallbacks: com.example.ui.screens.AlertSettingsCallbacks = com.example.ui.screens.AlertSettingsCallbacks(),
+    onGroupByTimeOfDayChange: (Boolean) -> Unit = {},
+    onAutoAssignTimeOfDay: () -> Unit = {},
+    hapticCallbacks: com.example.ui.components.HapticSettingsCallbacks = com.example.ui.components.HapticSettingsCallbacks(
+        onEnabledChange = onHapticsChange
+    )
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
@@ -154,7 +159,10 @@ fun SettingsScreen(
                     onTasksFeatureEnabledChange = onTasksFeatureEnabledChange,
                     onAssistantShortcutsEnabledChange = onAssistantShortcutsEnabledChange,
                     onOpenPrivateVault = onOpenPrivateVault,
-                    alertCallbacks = alertCallbacks
+                    alertCallbacks = alertCallbacks,
+                    onGroupByTimeOfDayChange = onGroupByTimeOfDayChange,
+                    onAutoAssignTimeOfDay = onAutoAssignTimeOfDay,
+                    hapticCallbacks = hapticCallbacks
                 )
             }
         }

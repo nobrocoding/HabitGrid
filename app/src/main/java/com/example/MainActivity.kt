@@ -12,6 +12,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -27,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -57,9 +59,9 @@ import com.example.security.AppLockManager
 import com.example.security.AppLockOverlay
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.draw.clipToBounds
 import com.example.data.local.TaskEntity
@@ -209,6 +211,7 @@ class MainActivity : FragmentActivity() {
 
         StreakExpiryNotifications.ensureChannel(applicationContext)
         WidgetMidnightScheduler.scheduleNextMidnight(applicationContext)
+        com.example.haptics.HapticsEngine.ensureInitialized(applicationContext)
         dispatchDeepLinkIntent(intent)
 
         setContent {
@@ -299,12 +302,17 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
-            fun triggerAppUnlockPrompt() {
+            fun triggerAppUnlockPrompt(deviceCredentialOnly: Boolean = false) {
                 appLockError = null
                 AppLockManager.authenticate(
                     activity = this@MainActivity,
                     title = getString(R.string.app_lock_prompt_title),
-                    subtitle = getString(R.string.app_lock_prompt_subtitle),
+                    subtitle = if (deviceCredentialOnly) {
+                        "Enter your phone PIN, pattern, or password"
+                    } else {
+                        getString(R.string.app_lock_prompt_subtitle)
+                    },
+                    deviceCredentialOnly = deviceCredentialOnly,
                     onSuccess = {
                         isAppLocked = false
                         appLockError = null
@@ -315,10 +323,12 @@ class MainActivity : FragmentActivity() {
                 )
             }
 
-            LaunchedEffect(isAppLocked, lockPromptSessionId) {
-                if (isAppLocked && promptedSessionId != lockPromptSessionId) {
+            val windowInfo = LocalWindowInfo.current
+            LaunchedEffect(isAppLocked, lockPromptSessionId, windowInfo.isWindowFocused) {
+                if (isAppLocked && windowInfo.isWindowFocused && promptedSessionId != lockPromptSessionId) {
                     promptedSessionId = lockPromptSessionId
-                    triggerAppUnlockPrompt()
+                    kotlinx.coroutines.delay(120L)
+                    triggerAppUnlockPrompt(deviceCredentialOnly = false)
                 }
             }
 
@@ -353,6 +363,20 @@ class MainActivity : FragmentActivity() {
                 )
             }
 
+            val hapticSettings = remember(preferences) { preferences.toHapticSettings() }
+            LaunchedEffect(hapticSettings) {
+                com.example.haptics.HapticsEngine.updateSettings(hapticSettings)
+            }
+            val hapticSettingsCallbacks = remember(viewModel) {
+                com.example.ui.components.HapticSettingsCallbacks(
+                    onEnabledChange = viewModel::setHapticsEnabled,
+                    onProfileChange = viewModel::setHapticProfile,
+                    onIntensityChange = viewModel::setHapticIntensity,
+                    onPulseLengthChange = viewModel::setHapticPulseLength,
+                    onDoublePulseConfirmChange = viewModel::setHapticDoublePulseConfirm,
+                    onActionEnabledChange = viewModel::setHapticActionEnabled
+                )
+            }
             val alertSettingsCallbacks = remember(viewModel) {
                 com.example.ui.screens.AlertSettingsCallbacks(
                     onHabitStyleChange = viewModel::setHabitReminderStyle,
@@ -449,6 +473,20 @@ class MainActivity : FragmentActivity() {
             }
 
             LaunchedEffect(Unit) {
+                viewModel.timeOfDayAutoSortPromptEvents.collect { count ->
+                    val label = if (count == 1) "1 habit has" else "$count habits have"
+                    val result = snackbarHostState.showSnackbar(
+                        message = "$label a reminder time. Auto-assign to Time of Day groups?",
+                        actionLabel = "Auto-Assign",
+                        duration = SnackbarDuration.Long
+                    )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        viewModel.autoAssignTimeOfDayFromReminders()
+                    }
+                }
+            }
+
+            LaunchedEffect(Unit) {
                 viewModel.milestoneCardEvents.collect { data ->
                     activeMilestoneCard = data
                 }
@@ -515,6 +553,11 @@ class MainActivity : FragmentActivity() {
                             launchSingleTop = true
                         }
                     }
+                    AppActionTarget.OpenSettings -> {
+                        navController.navigate(SettingsRoute) {
+                            launchSingleTop = true
+                        }
+                    }
                     is AppActionTarget.AddTask -> {
                         if (!preferences.assistantShortcutsEnabled) {
                             snackbarHostState.showSnackbar("Assistant integration is turned off in Settings")
@@ -555,6 +598,9 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
+            androidx.compose.runtime.CompositionLocalProvider(
+                com.example.haptics.LocalHapticSettings provides hapticSettings
+            ) {
             HabitGridTheme(
                 themeMode = preferences.themeMode,
                 dynamicColor = preferences.useDynamicColor,
@@ -622,18 +668,27 @@ class MainActivity : FragmentActivity() {
                                 activeTab = AppTab.HABITS
                             }
 
-                            Box(modifier = Modifier.fillMaxSize()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(MaterialTheme.colorScheme.surface)
+                            ) {
                                 AnimatedContent(
                                     targetState = activeTab,
                                     transitionSpec = {
-                                        fadeIn(animationSpec = tween(200)) togetherWith
-                                            fadeOut(animationSpec = tween(160))
+                                        fadeIn(animationSpec = tween(150)) togetherWith
+                                            ExitTransition.None
                                     },
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .clipToBounds(),
                                     label = "main_tab_switch"
                                 ) { tab ->
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(MaterialTheme.colorScheme.surface)
+                                    ) {
                                     when (tab) {
                                         AppTab.HABITS -> {
                                             DashboardScreen(
@@ -682,7 +737,10 @@ class MainActivity : FragmentActivity() {
                                                 returningHabitLines = returningHabitLines,
                                                 showFab = !preferences.tasksFeatureEnabled,
                                                 sharedBackdrop = habitsBackdrop,
-                                                onReorderHabits = viewModel::reorderHabits
+                                                onReorderHabits = viewModel::reorderHabits,
+                                                groupByTimeOfDay = preferences.groupHabitsByTimeOfDay,
+                                                collapsedTimeOfDaySections = preferences.collapsedTimeOfDaySections,
+                                                onToggleTimeOfDaySection = viewModel::toggleTimeOfDaySectionCollapsed
                                             )
                                         }
 
@@ -707,9 +765,11 @@ class MainActivity : FragmentActivity() {
                                                     editingTask = null
                                                     taskInitialDueEpoch = epoch
                                                     showTaskEditorSheet = true
-                                                }
+                                                },
+                                                hapticsEnabled = preferences.hapticsEnabled
                                             )
                                         }
+                                    }
                                     }
                                 }
 
@@ -882,7 +942,10 @@ class MainActivity : FragmentActivity() {
                                     isVaultUnlocked = false
                                     navController.navigate(PrivateVaultRoute)
                                 },
-                                alertCallbacks = alertSettingsCallbacks
+                                alertCallbacks = alertSettingsCallbacks,
+                                onGroupByTimeOfDayChange = viewModel::setGroupHabitsByTimeOfDay,
+                                onAutoAssignTimeOfDay = viewModel::autoAssignTimeOfDayFromReminders,
+                                hapticCallbacks = hapticSettingsCallbacks
                             )
                         }
 
@@ -1064,7 +1127,8 @@ class MainActivity : FragmentActivity() {
                     if (isAppLocked) {
                         AppLockOverlay(
                             errorMessage = appLockError,
-                            onUnlockClick = { triggerAppUnlockPrompt() }
+                            onUnlockClick = { triggerAppUnlockPrompt(deviceCredentialOnly = false) },
+                            onUseDevicePinClick = { triggerAppUnlockPrompt(deviceCredentialOnly = true) }
                         )
                     }
                 }
@@ -1193,9 +1257,11 @@ class MainActivity : FragmentActivity() {
                         onConfirmRevive = {
                             viewModel.reviveStreak(habit.id, expiredInfo) { success ->
                                 if (success) {
-                                    if (preferences.hapticsEnabled) {
-                                        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                                    }
+                                    com.example.haptics.HapticsEngine.playMilestone(
+                                        context = applicationContext,
+                                        view = view,
+                                        settings = hapticSettings
+                                    )
                                     reviveDialogTarget = null
                                 }
                             }
@@ -1253,7 +1319,10 @@ class MainActivity : FragmentActivity() {
                             isVaultUnlocked = false
                             navController.navigate(PrivateVaultRoute)
                         },
-                        alertCallbacks = alertSettingsCallbacks
+                        alertCallbacks = alertSettingsCallbacks,
+                        onGroupByTimeOfDayChange = viewModel::setGroupHabitsByTimeOfDay,
+                        onAutoAssignTimeOfDay = viewModel::autoAssignTimeOfDayFromReminders,
+                        hapticCallbacks = hapticSettingsCallbacks
                     )
                 }
 
@@ -1270,7 +1339,7 @@ class MainActivity : FragmentActivity() {
                             editingHabit = null
                             creatingHiddenHabit = false
                         },
-                        onCreate = { name, desc, iconKey, colorArgb, trackingType, dailyTarget, unit, hour, min, mask, reminder, schedType, schedCount, polarity, stackId, step, decTarget ->
+                        onCreate = { name, desc, iconKey, colorArgb, trackingType, dailyTarget, unit, hour, min, mask, reminder, schedType, schedCount, polarity, stackId, step, decTarget, timeOfDay ->
                             viewModel.createHabit(
                                 name = name,
                                 description = desc,
@@ -1289,7 +1358,8 @@ class MainActivity : FragmentActivity() {
                                 stackedAfterHabitId = stackId,
                                 quickStep = step,
                                 dailyTargetDecimal = decTarget,
-                                isHidden = creatingHiddenHabit
+                                isHidden = creatingHiddenHabit,
+                                timeOfDay = timeOfDay
                             )
                             creatingHiddenHabit = false
                         },
@@ -1334,6 +1404,7 @@ class MainActivity : FragmentActivity() {
                         onToggleHidden = viewModel::setTaskHidden
                     )
                 }
+            }
             }
         }
     }
