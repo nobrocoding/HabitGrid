@@ -125,6 +125,11 @@ data class UserPreferences(
     val aiLastMonthlyResetYm: String = YearMonth.now().toString(),
     val aiRpmLimit: Int = 5,
     val aiRecentRequestTimestamps: List<Long> = emptyList(),
+    // Per-model billing tier presets, custom overrides & enforcement toggle
+    val aiBillingTierName: String = "FREE_TIER",
+    val aiEnforceAppLimits: Boolean = true,
+    val aiModelOverridesJson: String = "{}",
+    val aiModelUsageJson: String = "{}",
     // Customizable Gemini model picker (persisted alongside encrypted key)
     val aiSelectedModelId: String = "gemini-2.5-flash",
     val aiSelectedModelDisplayName: String = "Gemini 2.5 Flash",
@@ -207,6 +212,10 @@ class PreferencesRepository(
         val AI_LAST_MONTHLY_RESET = stringPreferencesKey("ai_last_monthly_reset_ym")
         val AI_RPM_LIMIT = intPreferencesKey("ai_rpm_limit")
         val AI_RECENT_REQUESTS = stringPreferencesKey("ai_recent_request_timestamps")
+        val AI_BILLING_TIER = stringPreferencesKey("ai_billing_tier")
+        val AI_ENFORCE_LIMITS = booleanPreferencesKey("ai_enforce_app_limits")
+        val AI_MODEL_OVERRIDES_JSON = stringPreferencesKey("ai_model_overrides_json")
+        val AI_MODEL_USAGE_JSON = stringPreferencesKey("ai_model_usage_json")
         val AI_SELECTED_MODEL_ID = stringPreferencesKey("ai_selected_model_id")
         val AI_SELECTED_MODEL_NAME = stringPreferencesKey("ai_selected_model_name")
         val AI_MODELS_CACHE_JSON = stringPreferencesKey("ai_models_cache_json")
@@ -294,6 +303,10 @@ class PreferencesRepository(
             aiLastMonthlyResetYm = currentYm,
             aiRpmLimit = (prefs[Keys.AI_RPM_LIMIT] ?: 5).coerceIn(1, 60),
             aiRecentRequestTimestamps = recentTimestamps,
+            aiBillingTierName = prefs[Keys.AI_BILLING_TIER] ?: "FREE_TIER",
+            aiEnforceAppLimits = prefs[Keys.AI_ENFORCE_LIMITS] ?: true,
+            aiModelOverridesJson = prefs[Keys.AI_MODEL_OVERRIDES_JSON] ?: "{}",
+            aiModelUsageJson = prefs[Keys.AI_MODEL_USAGE_JSON] ?: "{}",
             aiSelectedModelId = prefs[Keys.AI_SELECTED_MODEL_ID]?.takeIf { it.isNotBlank() } ?: "gemini-2.5-flash",
             aiSelectedModelDisplayName = prefs[Keys.AI_SELECTED_MODEL_NAME]?.takeIf { it.isNotBlank() } ?: "Gemini 2.5 Flash",
             aiAvailableModelsCache = prefs[Keys.AI_MODELS_CACHE_JSON]?.takeIf { it.isNotBlank() }?.let { raw ->
@@ -383,6 +396,42 @@ class PreferencesRepository(
 
     suspend fun setAiRpmLimit(limit: Int) {
         context.dataStore.edit { it[Keys.AI_RPM_LIMIT] = limit.coerceIn(1, 60) }
+    }
+
+    suspend fun setAiBillingTier(tierName: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.AI_BILLING_TIER] = tierName
+            if (tierName == "UNLIMITED") {
+                prefs[Keys.AI_ENFORCE_LIMITS] = false
+            } else if (tierName == "FREE_TIER") {
+                prefs[Keys.AI_ENFORCE_LIMITS] = true
+            }
+        }
+    }
+
+    suspend fun setAiEnforceAppLimits(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AI_ENFORCE_LIMITS] = enabled }
+    }
+
+    suspend fun setAiModelOverride(modelId: String, override: com.example.ai.AiModelLimitOverride?) {
+        val key = com.example.ai.GeminiInsightsClient.sanitizeModelId(modelId)
+        context.dataStore.edit { prefs ->
+            val current = com.example.ai.AiLimitPresets.decodeOverrides(prefs[Keys.AI_MODEL_OVERRIDES_JSON] ?: "{}").toMutableMap()
+            if (override == null) current.remove(key) else current[key] = override
+            prefs[Keys.AI_MODEL_OVERRIDES_JSON] = com.example.ai.AiLimitPresets.encodeOverrides(current)
+        }
+    }
+
+    suspend fun resetAiModelUsage(modelId: String) {
+        val key = com.example.ai.GeminiInsightsClient.sanitizeModelId(modelId)
+        context.dataStore.edit { prefs ->
+            val current = com.example.ai.AiLimitPresets.decodeUsageMap(prefs[Keys.AI_MODEL_USAGE_JSON] ?: "{}").toMutableMap()
+            current.remove(key)
+            prefs[Keys.AI_MODEL_USAGE_JSON] = com.example.ai.AiLimitPresets.encodeUsageMap(current)
+            prefs[Keys.AI_DAILY_TOKENS_USED] = 0
+            prefs[Keys.AI_MONTHLY_TOKENS_USED] = 0
+            prefs[Keys.AI_RECENT_REQUESTS] = ""
+        }
     }
 
     suspend fun setAiSelectedModel(modelId: String, displayName: String) {

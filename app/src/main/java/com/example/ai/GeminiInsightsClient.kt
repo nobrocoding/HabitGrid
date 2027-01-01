@@ -286,15 +286,36 @@ object GeminiInsightsClient {
     ): Pair<AiGuardrailStatus, Int> {
         if (prefs.aiLocalOnlyMode) return AiGuardrailStatus.LOCAL_ONLY to 0
         if (!prefs.aiHasApiKey) return AiGuardrailStatus.NO_KEY to 0
-        if (prefs.aiDailyTokensUsed >= prefs.aiDailyTokenLimit) {
+
+        val tier = AiBillingTier.fromName(prefs.aiBillingTierName)
+        if (!prefs.aiEnforceAppLimits || tier == AiBillingTier.UNLIMITED) {
+            return AiGuardrailStatus.READY to 0
+        }
+
+        val overrides = AiLimitPresets.decodeOverrides(prefs.aiModelOverridesJson)
+        val limits = AiLimitPresets.effectiveLimitsFor(prefs.aiSelectedModelId, tier, overrides)
+        val usageMap = AiLimitPresets.decodeUsageMap(prefs.aiModelUsageJson)
+        val usage = AiLimitPresets.normalizedUsageFor(prefs.aiSelectedModelId, usageMap, nowMillis)
+
+        val effectiveDailyUsed = maxOf(usage.dailyTokensUsed, prefs.aiDailyTokensUsed)
+        val effectiveMonthlyUsed = maxOf(usage.monthlyTokensUsed, prefs.aiMonthlyTokensUsed)
+
+        if (limits.dailyTokenLimit > 0 && effectiveDailyUsed >= limits.dailyTokenLimit) {
             return AiGuardrailStatus.DAILY_LIMIT_REACHED to 0
         }
-        if (prefs.aiMonthlyTokensUsed >= prefs.aiMonthlyTokenLimit) {
+        if (limits.monthlyTokenLimit > 0 && effectiveMonthlyUsed >= limits.monthlyTokenLimit) {
             return AiGuardrailStatus.MONTHLY_LIMIT_REACHED to 0
         }
+        if (limits.rpdLimit > 0 && usage.rpdUsed >= limits.rpdLimit) {
+            return AiGuardrailStatus.DAILY_LIMIT_REACHED to 0
+        }
+
         val windowStart = nowMillis - 60_000L
-        val recentInWindow = prefs.aiRecentRequestTimestamps.filter { it >= windowStart }.sorted()
-        if (recentInWindow.size >= prefs.aiRpmLimit) {
+        val recentInWindow = (usage.recentRequestTimestamps + prefs.aiRecentRequestTimestamps)
+            .distinct()
+            .filter { it >= windowStart }
+            .sorted()
+        if (limits.rpmLimit > 0 && recentInWindow.size >= limits.rpmLimit) {
             val oldest = recentInWindow.first()
             val retrySeconds = (((oldest + 60_000L) - nowMillis) / 1000L).toInt().coerceAtLeast(1)
             return AiGuardrailStatus.RPM_LIMITED to retrySeconds

@@ -60,7 +60,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import android.content.Intent
+import android.net.Uri
+import com.example.ai.AiBillingTier
+import com.example.ai.AiLimitPresets
+import com.example.ai.AiModelLimitOverride
+import com.example.di.AppContainer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -503,19 +512,288 @@ fun AiSettingsSection(
                     )
                     Spacer(modifier = Modifier.height(12.dp))
 
+                    val ctx = LocalContext.current
+                    val limitScope = rememberCoroutineScope()
+                    val prefsRepo = remember(ctx) { AppContainer.get(ctx.applicationContext).preferencesRepository }
+                    val billingTier = remember(preferences.aiBillingTierName) {
+                        AiBillingTier.fromName(preferences.aiBillingTierName)
+                    }
+                    val overridesMap = remember(preferences.aiModelOverridesJson) {
+                        AiLimitPresets.decodeOverrides(preferences.aiModelOverridesJson)
+                    }
+                    val usageMap = remember(preferences.aiModelUsageJson) {
+                        AiLimitPresets.decodeUsageMap(preferences.aiModelUsageJson)
+                    }
+                    val activeModelId = preferences.aiSelectedModelId
+                    val effectiveLimits = remember(activeModelId, billingTier, overridesMap) {
+                        AiLimitPresets.effectiveLimitsFor(activeModelId, billingTier, overridesMap)
+                    }
+                    val activeUsage = remember(activeModelId, usageMap, preferences.aiDailyTokensUsed, preferences.aiRecentRequestTimestamps) {
+                        AiLimitPresets.normalizedUsageFor(activeModelId, usageMap)
+                    }
+                    val isPaidOnly = remember(activeModelId) { AiLimitPresets.isPaidOnlyModel(activeModelId) }
+                    val rpmUsed = maxOf(activeUsage.recentRequestTimestamps.size, preferences.aiRecentRequestTimestamps.size)
+                    val rpdUsed = activeUsage.rpdUsed
+
+                    // Compact status badge under selected model
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isPaidOnly && billingTier == AiBillingTier.FREE_TIER) {
+                            MaterialTheme.colorScheme.errorContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        val badgeText = when {
+                            isPaidOnly && billingTier == AiBillingTier.FREE_TIER ->
+                                "Paid-only model · switch to Tier 1 or pick a Free model"
+                            !preferences.aiEnforceAppLimits || billingTier == AiBillingTier.UNLIMITED ->
+                                "Unlimited · No app cap (429 errors still handled safely)"
+                            else -> {
+                                val rpmLabel = if (effectiveLimits.rpmLimit > 0) "$rpmUsed/${effectiveLimits.rpmLimit} RPM" else "∞ RPM"
+                                val rpdLabel = if (effectiveLimits.rpdLimit > 0) "$rpdUsed/${effectiveLimits.rpdLimit} RPD" else "∞ RPD"
+                                "${billingTier.label} · $rpmLabel · $rpdLabel"
+                            }
+                        }
+                        Text(
+                            text = badgeText,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = if (isPaidOnly && billingTier == AiBillingTier.FREE_TIER) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Billing Tier / Limit Mode Selector
+                    Text(
+                        text = "Billing Tier / Limit Mode",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        AiBillingTier.entries.forEachIndexed { idx, tier ->
+                            SegmentedButton(
+                                selected = billingTier == tier,
+                                onClick = {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    limitScope.launch { prefsRepo.setAiBillingTier(tier.name) }
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(idx, AiBillingTier.entries.size),
+                                modifier = Modifier.testTag("ai_tier_${tier.name.lowercase()}")
+                            ) {
+                                Text(tier.shortLabel, maxLines = 1, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Enforce App Limits toggle
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                            Text(
+                                text = "Enforce App Limits",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (preferences.aiEnforceAppLimits) "Throttles requests locally using active preset"
+                                else "Client-side caps paused (API 429 handled gracefully)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = preferences.aiEnforceAppLimits && billingTier != AiBillingTier.UNLIMITED,
+                            enabled = billingTier != AiBillingTier.UNLIMITED,
+                            onCheckedChange = { enabled ->
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                limitScope.launch { prefsRepo.setAiEnforceAppLimits(enabled) }
+                            },
+                            modifier = Modifier.testTag("ai_enforce_limits_switch")
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // Live RPM / RPD progress bars (per-model)
+                    if (preferences.aiEnforceAppLimits && billingTier != AiBillingTier.UNLIMITED) {
+                        val rpmCap = effectiveLimits.rpmLimit.coerceAtLeast(1)
+                        Text(
+                            text = if (effectiveLimits.rpmLimit > 0) "RPM: $rpmUsed / ${effectiveLimits.rpmLimit}" else "RPM: $rpmUsed / Unlimited",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        LinearProgressIndicator(
+                            progress = { if (effectiveLimits.rpmLimit > 0) (rpmUsed.toFloat() / rpmCap.toFloat()).coerceIn(0f, 1f) else 0f },
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            strokeCap = StrokeCap.Round,
+                            gapSize = 3.dp,
+                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape)
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        val rpdCap = effectiveLimits.rpdLimit.coerceAtLeast(1)
+                        Text(
+                            text = if (effectiveLimits.rpdLimit > 0) "RPD: $rpdUsed / ${effectiveLimits.rpdLimit}" else "RPD: $rpdUsed / Unlimited",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        LinearProgressIndicator(
+                            progress = { if (effectiveLimits.rpdLimit > 0) (rpdUsed.toFloat() / rpdCap.toFloat()).coerceIn(0f, 1f) else 0f },
+                            color = MaterialTheme.colorScheme.tertiary,
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            strokeCap = StrokeCap.Round,
+                            gapSize = 3.dp,
+                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape)
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+
+                    // Per-model editable override controls (Custom or editing any model)
+                    if (billingTier == AiBillingTier.CUSTOM || overridesMap.containsKey(activeModelId)) {
+                        var rpmEdit by remember(activeModelId, effectiveLimits.rpmLimit) { mutableStateOf(effectiveLimits.rpmLimit.toString()) }
+                        var tpmEdit by remember(activeModelId, effectiveLimits.tpmLimit) { mutableStateOf(effectiveLimits.tpmLimit.toString()) }
+                        var rpdEdit by remember(activeModelId, effectiveLimits.rpdLimit) { mutableStateOf(effectiveLimits.rpdLimit.toString()) }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = rpmEdit,
+                                onValueChange = { raw ->
+                                    if (raw.length <= 5 && raw.all { it.isDigit() }) {
+                                        rpmEdit = raw
+                                        val v = raw.toIntOrNull() ?: 0
+                                        limitScope.launch {
+                                            prefsRepo.setAiModelOverride(activeModelId, effectiveLimits.copy(rpmLimit = v))
+                                        }
+                                    }
+                                },
+                                label = { Text("RPM") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = tpmEdit,
+                                onValueChange = { raw ->
+                                    if (raw.length <= 8 && raw.all { it.isDigit() }) {
+                                        tpmEdit = raw
+                                        val v = raw.toIntOrNull() ?: 0
+                                        limitScope.launch {
+                                            prefsRepo.setAiModelOverride(activeModelId, effectiveLimits.copy(tpmLimit = v))
+                                        }
+                                    }
+                                },
+                                label = { Text("TPM") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = rpdEdit,
+                                onValueChange = { raw ->
+                                    if (raw.length <= 6 && raw.all { it.isDigit() }) {
+                                        rpdEdit = raw
+                                        val v = raw.toIntOrNull() ?: 0
+                                        limitScope.launch {
+                                            prefsRepo.setAiModelOverride(activeModelId, effectiveLimits.copy(rpdLimit = v))
+                                        }
+                                    }
+                                },
+                                label = { Text("RPD (0=∞)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                limitScope.launch {
+                                    prefsRepo.setAiModelOverride(activeModelId, null)
+                                }
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier.weight(1f).height(44.dp)
+                        ) {
+                            Text("Reset Preset", maxLines = 1, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                limitScope.launch { prefsRepo.resetAiModelUsage(activeModelId) }
+                                onResetUsageCounters()
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier.weight(1f).height(44.dp).testTag("ai_reset_usage_button")
+                        ) {
+                            Text("Reset Usage", maxLines = 1, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Quotas vary per project & region — view your exact live limits at aistudio.google.com/rate-limit.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                runCatching {
+                                    ctx.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/rate-limit"))
+                                    )
+                                }
+                            }
+                            .padding(vertical = 4.dp)
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (highContrast) 1f else 0.45f)
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Usage Guardrails",
+                            text = "Token Usage Guardrails",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         TextButton(
-                            onClick = onResetUsageCounters,
-                            modifier = Modifier.testTag("ai_reset_usage_button")
+                            onClick = onResetUsageCounters
                         ) {
                             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
