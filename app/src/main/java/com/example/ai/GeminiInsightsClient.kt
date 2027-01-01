@@ -41,7 +41,8 @@ sealed interface TestModelResult {
     data class Success(
         val modelId: String,
         val latencyMs: Long,
-        val reply: String
+        val reply: String,
+        val tokensUsed: Int = 0
     ) : TestModelResult
 
     data class Failure(
@@ -193,20 +194,45 @@ object GeminiInsightsClient {
      * Merges live API-fetched models cleanly onto [builtInModelCatalog], preserving built-in
      * badges/descriptions for known IDs while surfacing any newly released models below.
      */
+    private val NON_TEXT_MODEL_KEYWORDS = listOf(
+        "imagen", "veo", "aqa", "native-audio", "whisper", "tts",
+        "embedding", "embed", "live", "robotics", "computer-use",
+        "audio", "video", "image", "lyria", "music", "transcribe",
+        "speech", "realtime", "bidi"
+    )
+
+    /** Returns true strictly for text-generation models (excludes image/video/audio/TTS/embed/live/etc.). */
+    fun isTextOnlyModel(id: String, displayName: String = "", description: String = ""): Boolean {
+        val idLower = sanitizeModelId(id).lowercase(Locale.ROOT)
+        if (idLower.isBlank()) return false
+        if (NON_TEXT_MODEL_KEYWORDS.any { it in idLower }) return false
+        val nameLower = displayName.lowercase(Locale.ROOT)
+        if (NON_TEXT_MODEL_KEYWORDS.any { it == "tts" && "tts" in nameLower || it == "imagen" && "imagen" in nameLower || it == "veo" && "veo" in nameLower }) {
+            return false
+        }
+        return true
+    }
+
+    /**
+     * Merges live API-fetched models cleanly onto [builtInModelCatalog], filtering out any
+     * non-text or stale cached entries automatically.
+     */
     fun mergeWithBuiltInCatalog(apiModels: List<GeminiModelOption>): List<GeminiModelOption> {
         val byId = linkedMapOf<String, GeminiModelOption>()
         builtInModelCatalog.forEach { byId[it.id] = it }
-        apiModels.forEach { remote ->
-            val existing = byId[remote.id]
-            if (existing != null) {
-                byId[remote.id] = existing.copy(
-                    inputTokenLimit = if (remote.inputTokenLimit > 0) remote.inputTokenLimit else existing.inputTokenLimit,
-                    outputTokenLimit = if (remote.outputTokenLimit > 0) remote.outputTokenLimit else existing.outputTokenLimit
-                )
-            } else {
-                byId[remote.id] = remote
+        apiModels
+            .filter { isTextOnlyModel(it.id, it.displayName, it.description) }
+            .forEach { remote ->
+                val existing = byId[remote.id]
+                if (existing != null) {
+                    byId[remote.id] = existing.copy(
+                        inputTokenLimit = if (remote.inputTokenLimit > 0) remote.inputTokenLimit else existing.inputTokenLimit,
+                        outputTokenLimit = if (remote.outputTokenLimit > 0) remote.outputTokenLimit else existing.outputTokenLimit
+                    )
+                } else {
+                    byId[remote.id] = remote
+                }
             }
-        }
         return byId.values.toList()
     }
 
@@ -243,6 +269,7 @@ object GeminiInsightsClient {
                 ?.takeIf { it.isNotEmpty() }
                 ?: id
             val description = obj["description"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+            if (!isTextOnlyModel(id, displayName, description)) return@mapNotNull null
             val inputLimit = obj["inputTokenLimit"]?.jsonPrimitive?.intOrNull ?: 0
             val outputLimit = obj["outputTokenLimit"]?.jsonPrimitive?.intOrNull ?: 0
 
@@ -426,36 +453,51 @@ object GeminiInsightsClient {
                 val endpoint = URL(
                     "https://generativelanguage.googleapis.com/v1beta/models/$cleanId:generateContent?key=$encodedKey"
                 )
-                val conn = (endpoint.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = CONNECT_TIMEOUT_MS
-                    readTimeout = READ_TIMEOUT_MS
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                }
 
-                val body = buildJsonObject {
-                    put("contents", buildJsonArray {
-                        add(buildJsonObject {
-                            put("parts", buildJsonArray {
-                                add(buildJsonObject { put("text", "Reply with OK") })
+                fun executePing(includeThinkingBudgetZero: Boolean): Pair<Int, String> {
+                    val conn = (endpoint.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = CONNECT_TIMEOUT_MS
+                        readTimeout = READ_TIMEOUT_MS
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    }
+                    val body = buildJsonObject {
+                        put("contents", buildJsonArray {
+                            add(buildJsonObject {
+                                put("parts", buildJsonArray {
+                                    add(buildJsonObject { put("text", "Reply with OK") })
+                                })
                             })
                         })
-                    })
-                    put("generationConfig", buildJsonObject {
-                        put("temperature", 0.0)
-                        put("maxOutputTokens", 8)
-                    })
-                }.toString()
+                        put("generationConfig", buildJsonObject {
+                            put("temperature", 0.0)
+                            put("maxOutputTokens", 4)
+                            if (includeThinkingBudgetZero) {
+                                put("thinkingConfig", buildJsonObject {
+                                    put("thinkingBudget", 0)
+                                })
+                            }
+                        })
+                    }.toString()
 
-                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
+                    OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
+                    val responseCode = conn.responseCode
+                    val stream = if (responseCode in 200..299) conn.inputStream else conn.errorStream
+                    val responseText = stream?.let {
+                        BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { reader -> reader.readText() }
+                    }.orEmpty()
+                    conn.disconnect()
+                    return responseCode to responseText
+                }
 
-                val code = conn.responseCode
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val rawResponse = stream?.let {
-                    BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { reader -> reader.readText() }
-                }.orEmpty()
-                conn.disconnect()
+                var (code, rawResponse) = executePing(includeThinkingBudgetZero = true)
+                // Safe fallback if a model rejects thinkingConfig
+                if (code == 400 && rawResponse.contains("thinking", ignoreCase = true)) {
+                    val retry = executePing(includeThinkingBudgetZero = false)
+                    code = retry.first
+                    rawResponse = retry.second
+                }
                 val latency = (System.currentTimeMillis() - started).coerceAtLeast(1L)
 
                 if (code !in 200..299) {
@@ -472,13 +514,16 @@ object GeminiInsightsClient {
                     ?.get("parts")?.jsonArray?.firstOrNull()?.jsonObject
                     ?.get("text")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
                 val tokens = root?.get("usageMetadata")?.jsonObject
-                    ?.get("totalTokenCount")?.jsonPrimitive?.intOrNull ?: 8
-                preferencesRepository.recordAiUsage(tokens.coerceAtLeast(1))
+                    ?.get("totalTokenCount")?.jsonPrimitive?.intOrNull ?: 0
+                if (tokens > 0) {
+                    preferencesRepository.recordAiUsage(tokens)
+                }
 
                 TestModelResult.Success(
                     modelId = cleanId,
                     latencyMs = latency,
-                    reply = reply.ifBlank { "OK" }
+                    reply = reply.ifBlank { "OK" },
+                    tokensUsed = tokens
                 )
             }.getOrElse { err ->
                 TestModelResult.Failure(

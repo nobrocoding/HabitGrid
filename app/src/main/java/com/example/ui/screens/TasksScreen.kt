@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -39,6 +41,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.DropdownMenu
@@ -69,14 +72,21 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
+import com.example.domain.TaskNoteLinks
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.TaskEntity
@@ -822,6 +832,8 @@ private fun TaskRowCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+                val noteLinks = remember(task.notes) { TaskNoteLinks.parseNoteLinks(task.notes) }
+                val context = LocalContext.current
                 val metaParts = buildList {
                     if (showDateBadge) {
                         task.dueLocalDate()?.let { due ->
@@ -829,16 +841,102 @@ private fun TaskRowCard(
                         }
                     }
                     task.formattedDueTime()?.let { add(it) }
-                    if (task.notes.isNotBlank()) add(task.notes)
                 }
-                if (metaParts.isNotEmpty()) {
-                    Text(
-                        text = metaParts.joinToString(" · "),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (showDateBadge && task.dueEpochDay != null && task.dueEpochDay < today.toEpochDay() && !task.isCompleted) scheme.error else scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                if (metaParts.isNotEmpty() || task.notes.isNotBlank()) {
+                    val noteMetaText = if (noteLinks.isEmpty()) {
+                        (metaParts + listOfNotNull(task.notes.takeIf { it.isNotBlank() })).joinToString(" · ")
+                    } else {
+                        metaParts.joinToString(" · ")
+                    }
+                    if (noteMetaText.isNotEmpty()) {
+                        Text(
+                            text = noteMetaText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (showDateBadge && task.dueEpochDay != null && task.dueEpochDay < today.toEpochDay() && !task.isCompleted) scheme.error else scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (noteLinks.isNotEmpty()) {
+                        val annotated = remember(task.notes, noteLinks, scheme.primary, scheme.onSurfaceVariant) {
+                            buildAnnotatedString {
+                                var cursor = 0
+                                for (link in noteLinks) {
+                                    if (link.rawStart > cursor) {
+                                        append(task.notes.substring(cursor, link.rawStart))
+                                    }
+                                    val safeUrl = link.url
+                                    withLink(
+                                        LinkAnnotation.Url(
+                                            url = safeUrl,
+                                            styles = TextLinkStyles(
+                                                style = SpanStyle(
+                                                    color = scheme.primary,
+                                                    textDecoration = TextDecoration.Underline,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            ),
+                                            linkInteractionListener = {
+                                                runCatching {
+                                                    context.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl))
+                                                    )
+                                                }
+                                            }
+                                        )
+                                    ) {
+                                        append(link.label)
+                                    }
+                                    cursor = link.rawEnd
+                                }
+                                if (cursor < task.notes.length) {
+                                    append(task.notes.substring(cursor))
+                                }
+                            }
+                        }
+                        Text(
+                            text = annotated,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            if (TaskNoteLinks.hasLinks(task.notes)) {
+                val firstLink = remember(task.notes) { TaskNoteLinks.parseNoteLinks(task.notes).firstOrNull() }
+                val linkContext = LocalContext.current
+                if (firstLink != null) {
+                    Surface(
+                        shape = CircleShape,
+                        color = (customColor ?: scheme.primary).copy(alpha = if (highContrast) 0.22f else 0.12f),
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                runCatching {
+                                    linkContext.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(firstLink.url))
+                                    )
+                                }
+                            }
+                            .testTag("task_link_pill_${task.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Link,
+                                contentDescription = "Open link ${firstLink.label}",
+                                tint = customColor ?: scheme.primary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
                 }
             }
 

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Key
@@ -31,6 +32,18 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.ai.SecureKeyStore
+import com.example.security.AppLockManager
+import com.example.security.AuthAvailability
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -261,6 +274,133 @@ fun AiSettingsSection(
             )
             Spacer(modifier = Modifier.height(8.dp))
 
+            // Biometric-gated masked saved API key row (always requires BiometricPrompt even if App Lock is OFF)
+            if (preferences.aiHasApiKey) {
+                val keyCtx = LocalContext.current
+                val keyActivity = keyCtx as? FragmentActivity
+                val clipboard = LocalClipboardManager.current
+                val keyScope = rememberCoroutineScope()
+                val keyPrefsRepo = remember(keyCtx) { AppContainer.get(keyCtx.applicationContext).preferencesRepository }
+                val lifecycleOwner = LocalLifecycleOwner.current
+
+                var revealedKey by remember { mutableStateOf<String?>(null) }
+                var keyRevealNotice by remember { mutableStateOf<String?>(null) }
+                var copiedNotice by remember { mutableStateOf(false) }
+
+                // Auto re-mask when leaving Settings or sending the app to background
+                DisposableEffect(lifecycleOwner) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_STOP) {
+                            revealedKey = null
+                            copiedNotice = false
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose {
+                        lifecycleOwner.lifecycle.removeObserver(observer)
+                        revealedKey = null
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = if (highContrast) BorderStroke(1.25.dp, MaterialTheme.colorScheme.outline) else null,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = revealedKey ?: "AIza•••••••••••",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (revealedKey != null) {
+                                IconButton(
+                                    onClick = {
+                                        revealedKey?.let { clipboard.setText(AnnotatedString(it)) }
+                                        copiedNotice = true
+                                    },
+                                    modifier = Modifier.testTag("ai_copy_key_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentCopy,
+                                        contentDescription = "Copy API key",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    keyRevealNotice = null
+                                    copiedNotice = false
+                                    if (revealedKey != null) {
+                                        revealedKey = null
+                                        return@IconButton
+                                    }
+                                    val availability = AppLockManager.checkAvailability(keyCtx)
+                                    if (availability !is AuthAvailability.Available || keyActivity == null) {
+                                        keyRevealNotice = "Set a screen lock (PIN, pattern, or fingerprint) in Android Settings to reveal your saved key."
+                                        return@IconButton
+                                    }
+                                    AppLockManager.authenticate(
+                                        activity = keyActivity,
+                                        title = "Reveal Gemini API Key",
+                                        subtitle = "Verify your identity to view your saved key",
+                                        onSuccess = {
+                                            keyScope.launch {
+                                                val enc = keyPrefsRepo.getEncryptedApiKey()
+                                                val dec = enc?.let { SecureKeyStore.decrypt(it) }
+                                                if (!dec.isNullOrBlank()) {
+                                                    revealedKey = dec
+                                                } else {
+                                                    keyRevealNotice = "Unable to decrypt saved key."
+                                                }
+                                            }
+                                        },
+                                        onError = { err ->
+                                            keyRevealNotice = err
+                                        }
+                                    )
+                                },
+                                modifier = Modifier.testTag("ai_reveal_key_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (revealedKey != null) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = if (revealedKey != null) "Hide API key" else "Reveal API key",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        if (copiedNotice) {
+                            Text(
+                                text = "API key copied",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        keyRevealNotice?.let { notice ->
+                            Text(
+                                text = notice,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+
             OutlinedTextField(
                 value = apiKeyInput,
                 onValueChange = { apiKeyInput = it },
@@ -474,7 +614,7 @@ fun AiSettingsSection(
                                 MaterialTheme.colorScheme.primaryContainer,
                                 MaterialTheme.colorScheme.onPrimaryContainer,
                                 Icons.Rounded.CheckCircle,
-                                "Verified ${testResult.modelId} · ${testResult.latencyMs}ms"
+                                "${testResult.reply} · ${testResult.latencyMs}ms · ${testResult.tokensUsed} tokens"
                             )
                             is TestModelResult.Failure -> Quadruple(
                                 MaterialTheme.colorScheme.errorContainer,

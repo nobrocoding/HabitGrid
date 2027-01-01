@@ -66,4 +66,17 @@ class AiLimitPresetsTest {
         val decoded = AiLimitPresets.decodeOverrides(encoded)
         assertEquals(orig, decoded)
     }
+
+    @Test
+    fun isTextOnlyModel_filtersOutNonTextModels() {
+        assertTrue(GeminiInsightsClient.isTextOnlyModel("gemini-4-hydrogen"))
+        assertTrue(GeminiInsightsClient.isTextOnlyModel("gemini-3.8-flash"))
+        assertTrue(GeminiInsightsClient.isTextOnlyModel("gemma-4"))
+        assertFalse(GeminiInsightsClient.isTextOnlyModel("imagen-3.0-generate-002"))
+        assertFalse(GeminiInsightsClient.isTextOnlyModel("veo-2.0-generate-001"))
+        assertFalse(GeminiInsightsClient.isTextOnlyModel("gemini-2.5-flash-tts"))
+        assertFalse(GeminiInsightsClient.isTextOnlyModel("text-embedding-004"))
+        assertFalse(GeminiInsightsClient.isTextOnlyModel("gemini-2.0-flash-live-001"))
+        assertFalse(GeminiInsightsClient.isTextOnlyModel("gemini-2.5-computer-use-preview"))
+    }
 }

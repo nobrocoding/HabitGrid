@@ -24,9 +24,11 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -94,6 +96,7 @@ fun TaskEditorSheet(
     var isPriority by remember { mutableStateOf(existingTask?.isPriority ?: false) }
     var reminderStyleOverride by remember { mutableStateOf(existingTask?.reminderStyleOverride ?: "DEFAULT") }
     var selectedColorArgb by remember { mutableStateOf(existingTask?.colorArgb) }
+    var showAddLinkDialog by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -266,11 +269,83 @@ fun TaskEditorSheet(
                 value = notes,
                 onValueChange = { notes = it },
                 label = { Text("Notes (optional)") },
+                placeholder = { Text("Paste a URL or use Add Link...") },
                 minLines = 2,
                 maxLines = 4,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Start
+            ) {
+                OutlinedButton(
+                    onClick = { showAddLinkDialog = true },
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .height(38.dp)
+                        .testTag("task_add_link_button")
+                ) {
+                    Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text("Add Link", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                }
+            }
+
+            if (showAddLinkDialog) {
+                var linkUrl by remember { mutableStateOf("") }
+                var linkLabel by remember { mutableStateOf("") }
+                var urlError by remember { mutableStateOf<String?>(null) }
+                AlertDialog(
+                    onDismissRequest = { showAddLinkDialog = false },
+                    title = { Text("Add Link") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = linkUrl,
+                                onValueChange = { linkUrl = it; urlError = null },
+                                label = { Text("Link URL") },
+                                placeholder = { Text("https://example.com") },
+                                isError = urlError != null,
+                                supportingText = urlError?.let { msg -> { Text(msg) } },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = linkLabel,
+                                onValueChange = { linkLabel = it },
+                                label = { Text("Display Label (optional)") },
+                                placeholder = { Text("Docs, Video, Map...") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                val normalized = com.example.domain.TaskNoteLinks.normalizeSafeHttpUrl(linkUrl)
+                                if (normalized == null) {
+                                    urlError = "Enter a valid http://, https://, or www. URL"
+                                    return@Button
+                                }
+                                val cleanLabel = linkLabel.trim()
+                                val snippet = if (cleanLabel.isNotEmpty()) "[$cleanLabel]($normalized)" else normalized
+                                notes = if (notes.isBlank()) snippet else "$notes\n$snippet"
+                                showAddLinkDialog = false
+                            },
+                            shape = CircleShape
+                        ) {
+                            Text("Insert")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showAddLinkDialog = false }) { Text("Cancel") }
+                    }
+                )
+            }
 
             // Compact Color Swatch Row (Default/Theme + curated HabitPalettes.accentColors)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
