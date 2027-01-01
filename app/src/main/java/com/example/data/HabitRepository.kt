@@ -718,7 +718,8 @@ class HabitRepository(
                     completedAtMillis = t.completedAtMillis,
                     updatedAtMillis = t.updatedAtMillis,
                     isHidden = t.isHidden,
-                    reminderStyleOverride = t.reminderStyleOverride
+                    reminderStyleOverride = t.reminderStyleOverride,
+                    colorArgb = t.colorArgb
                 )
             },
             preferences = BackupPreferences(
@@ -913,7 +914,8 @@ class HabitRepository(
                     completedAtMillis = bt.completedAtMillis,
                     updatedAtMillis = bt.updatedAtMillis,
                     isHidden = bt.isHidden,
-                    reminderStyleOverride = bt.reminderStyleOverride
+                    reminderStyleOverride = bt.reminderStyleOverride,
+                    colorArgb = bt.colorArgb
                 )
             }
 

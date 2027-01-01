@@ -46,7 +46,9 @@ data class TaskEntity(
     /** When true, excluded from main Tasks views, search, and backups show it as hidden. */
     val isHidden: Boolean = false,
     /** Per-item reminder override: DEFAULT, NOTIFICATION, ALARM, or MUTED. */
-    val reminderStyleOverride: String = "DEFAULT"
+    val reminderStyleOverride: String = "DEFAULT",
+    /** Optional per-task accent color (ARGB). Null uses active theme default. */
+    val colorArgb: Long? = null
 ) {
     fun dueLocalDate(): LocalDate? = dueEpochDay?.let { LocalDate.ofEpochDay(it) }
 

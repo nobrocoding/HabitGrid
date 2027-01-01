@@ -32,7 +32,9 @@ data class GeminiModelOption(
     val displayName: String,
     val description: String = "",
     val inputTokenLimit: Int = 0,
-    val outputTokenLimit: Int = 0
+    val outputTokenLimit: Int = 0,
+    val badges: List<String> = emptyList(),
+    val isFreeTier: Boolean? = null
 )
 
 sealed interface TestModelResult {
@@ -79,6 +81,134 @@ object GeminiInsightsClient {
     const val DEFAULT_MODEL_DISPLAY_NAME = "Gemini 2.5 Flash"
     private const val CONNECT_TIMEOUT_MS = 10_000
     private const val READ_TIMEOUT_MS = 20_000
+
+    /**
+     * Built-in catalog of Free (2.0+ through newest) and Paid Gemini models so users can search,
+     * filter, and select a model immediately without hunting down or manually typing IDs.
+     */
+    val builtInModelCatalog: List<GeminiModelOption> = listOf(
+        // Free Tier Eligible (Newest -> Gemini 2.0)
+        GeminiModelOption(
+            id = "gemini-4-hydrogen",
+            displayName = "Gemini 4 Hydrogen",
+            description = "Recommended entry Gemini 4 model (1M context, thinking levels)",
+            badges = listOf("Free"),
+            isFreeTier = true
+        ),
+        GeminiModelOption(
+            id = "gemini-3.8-flash",
+            displayName = "Gemini 3.8 Flash",
+            description = "Fast high-throughput workhorse (1M context)",
+            badges = listOf("Free"),
+            isFreeTier = true
+        ),
+        GeminiModelOption(
+            id = "gemini-3.5-flash-lite",
+            displayName = "Gemini 3.5 Flash-Lite",
+            description = "Ultra-fast, lowest token cost for lightweight tasks",
+            badges = listOf("Free"),
+            isFreeTier = true
+        ),
+        GeminiModelOption(
+            id = "gemini-3.1-flash-lite",
+            displayName = "Gemini 3.1 Flash-Lite",
+            description = "Lightweight Flash Lite option",
+            badges = listOf("Free"),
+            isFreeTier = true
+        ),
+        GeminiModelOption(
+            id = "gemini-3.7-flash",
+            displayName = "Gemini 3.7 Flash",
+            description = "Fast Flash alias (auto-routes to current Flash)",
+            badges = listOf("Free"),
+            isFreeTier = true
+        ),
+        GeminiModelOption(
+            id = "gemma-4",
+            displayName = "Gemma 4",
+            description = "Open-weights model (where hosted)",
+            badges = listOf("Free", "Open"),
+            isFreeTier = true
+        ),
+        GeminiModelOption(
+            id = "gemini-2.5-flash-lite",
+            displayName = "Gemini 2.5 Flash-Lite",
+            description = "Low-latency cost-efficient 2.5 Lite (optional thinking)",
+            badges = listOf("Free"),
+            isFreeTier = true
+        ),
+        GeminiModelOption(
+            id = "gemini-2.5-flash",
+            displayName = "Gemini 2.5 Flash",
+            description = "Legacy 2.5 Flash (may auto-route to newer Flash)",
+            badges = listOf("Free", "Legacy"),
+            isFreeTier = true
+        ),
+        GeminiModelOption(
+            id = "gemini-2.0-flash",
+            displayName = "Gemini 2.0 Flash",
+            description = "Legacy 2.0 Flash (deprecated/fallback endpoint)",
+            badges = listOf("Free", "Legacy"),
+            isFreeTier = true
+        ),
+        GeminiModelOption(
+            id = "gemini-2.0-flash-lite",
+            displayName = "Gemini 2.0 Flash-Lite",
+            description = "Legacy 2.0 Flash-Lite (deprecated/fallback endpoint)",
+            badges = listOf("Free", "Legacy"),
+            isFreeTier = true
+        ),
+        // Paid Tier Only (Requires Billing)
+        GeminiModelOption(
+            id = "gemini-4-carbon",
+            displayName = "Gemini 4 Carbon",
+            description = "Top-tier frontier reasoning",
+            badges = listOf("Paid"),
+            isFreeTier = false
+        ),
+        GeminiModelOption(
+            id = "gemini-4-neon",
+            displayName = "Gemini 4 Neon",
+            description = "Balanced frontier intelligence & speed",
+            badges = listOf("Paid"),
+            isFreeTier = false
+        ),
+        GeminiModelOption(
+            id = "gemini-helium",
+            displayName = "Gemini Helium",
+            description = "High-performance parallel reasoning",
+            badges = listOf("Paid"),
+            isFreeTier = false
+        ),
+        GeminiModelOption(
+            id = "gemini-3.1-pro-preview",
+            displayName = "Gemini 3.1 Pro Preview",
+            description = "Advanced multimodal reasoning",
+            badges = listOf("Paid"),
+            isFreeTier = false
+        )
+    )
+
+    /**
+     * Merges live API-fetched models cleanly onto [builtInModelCatalog], preserving built-in
+     * badges/descriptions for known IDs while surfacing any newly released models below.
+     */
+    fun mergeWithBuiltInCatalog(apiModels: List<GeminiModelOption>): List<GeminiModelOption> {
+        val byId = linkedMapOf<String, GeminiModelOption>()
+        builtInModelCatalog.forEach { byId[it.id] = it }
+        apiModels.forEach { remote ->
+            val existing = byId[remote.id]
+            if (existing != null) {
+                byId[remote.id] = existing.copy(
+                    inputTokenLimit = if (remote.inputTokenLimit > 0) remote.inputTokenLimit else existing.inputTokenLimit,
+                    outputTokenLimit = if (remote.outputTokenLimit > 0) remote.outputTokenLimit else existing.outputTokenLimit
+                )
+            } else {
+                byId[remote.id] = remote
+            }
+        }
+        return byId.values.toList()
+    }
 
     private val jsonParser = Json {
         ignoreUnknownKeys = true

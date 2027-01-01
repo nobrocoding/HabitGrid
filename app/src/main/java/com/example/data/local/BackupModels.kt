@@ -135,5 +135,6 @@ data class BackupTask(
     val completedAtMillis: Long? = null,
     val updatedAtMillis: Long = 0L,
     val isHidden: Boolean = false,
-    val reminderStyleOverride: String = "DEFAULT"
+    val reminderStyleOverride: String = "DEFAULT",
+    val colorArgb: Long? = null
 )

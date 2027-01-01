@@ -63,6 +63,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -125,8 +126,6 @@ fun TasksScreen(
     var showFilterDropdown by remember { mutableStateOf(false) }
     var searchVisible by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    val expandedCompletedDays = remember { mutableStateMapOf<Long, Boolean>() }
-    var allTasksCompletedExpanded by remember { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
     backdrop.bindToScroll(listState)
@@ -375,66 +374,63 @@ fun TasksScreen(
                                 key = { "tl_${it.date.toEpochDay()}" }
                             ) { section ->
                                 val epoch = section.date.toEpochDay()
-                                val completedExpanded = expandedCompletedDays[epoch] == true
                                 TaskTimelineSectionRow(
                                     section = section,
-                                    completedExpanded = completedExpanded,
-                                    onToggleCompletedExpanded = { expandedCompletedDays[epoch] = !completedExpanded },
                                     onToggleTask = onToggleTaskCompleted,
                                     onEditTask = onEditTask,
                                     onQuickAdd = { onQuickAddTaskForDate(epoch) }
                                 )
                             }
                         } else {
-                            // All Tasks searchable buckets
-                            if (allBuckets.today.isNotEmpty()) {
-                                item(key = "hdr_today") { BucketHeader("Today", allBuckets.today.size, MaterialTheme.colorScheme.primary) }
-                                items(allBuckets.today, key = { "all_t_${it.id}" }) { task ->
-                                    TaskRowCard(task = task, showDateBadge = true, today = today, onToggle = onToggleTaskCompleted, onClick = { onEditTask(task) })
+                            // All Tasks searchable buckets — completed tasks stay inline (strikethrough) right below active ones
+                            val todayEpoch = today.toEpochDay()
+                            val todayInline = (allBuckets.today + allBuckets.completed.filter { it.dueEpochDay != null && it.dueEpochDay <= todayEpoch })
+                                .sortedBy { it.isCompleted }
+                            val upcomingInline = (allBuckets.upcoming + allBuckets.completed.filter { it.dueEpochDay != null && it.dueEpochDay > todayEpoch })
+                                .sortedBy { it.isCompleted }
+                            val anytimeInline = (allBuckets.anytime + allBuckets.completed.filter { it.dueEpochDay == null })
+                                .sortedBy { it.isCompleted }
+
+                            if (todayInline.isNotEmpty()) {
+                                item(key = "hdr_today") { BucketHeader("Today", todayInline.size, MaterialTheme.colorScheme.primary) }
+                                items(todayInline, key = { "all_t_${it.id}" }) { task ->
+                                    TaskRowCard(
+                                        task = task,
+                                        showDateBadge = true,
+                                        today = today,
+                                        onToggle = onToggleTaskCompleted,
+                                        onClick = { onEditTask(task) },
+                                        modifier = Modifier.animateItem()
+                                    )
                                 }
                             }
-                            if (allBuckets.upcoming.isNotEmpty()) {
-                                item(key = "hdr_upcoming") { BucketHeader("Upcoming", allBuckets.upcoming.size, MaterialTheme.colorScheme.onSurface) }
-                                items(allBuckets.upcoming, key = { "all_u_${it.id}" }) { task ->
-                                    TaskRowCard(task = task, showDateBadge = true, today = today, onToggle = onToggleTaskCompleted, onClick = { onEditTask(task) })
+                            if (upcomingInline.isNotEmpty()) {
+                                item(key = "hdr_upcoming") { BucketHeader("Upcoming", upcomingInline.size, MaterialTheme.colorScheme.onSurface) }
+                                items(upcomingInline, key = { "all_u_${it.id}" }) { task ->
+                                    TaskRowCard(
+                                        task = task,
+                                        showDateBadge = true,
+                                        today = today,
+                                        onToggle = onToggleTaskCompleted,
+                                        onClick = { onEditTask(task) },
+                                        modifier = Modifier.animateItem()
+                                    )
                                 }
                             }
-                            if (allBuckets.anytime.isNotEmpty()) {
-                                item(key = "hdr_anytime") { BucketHeader("Anytime", allBuckets.anytime.size, MaterialTheme.colorScheme.onSurfaceVariant) }
-                                items(allBuckets.anytime, key = { "all_a_${it.id}" }) { task ->
-                                    TaskRowCard(task = task, showDateBadge = false, today = today, onToggle = onToggleTaskCompleted, onClick = { onEditTask(task) })
+                            if (anytimeInline.isNotEmpty()) {
+                                item(key = "hdr_anytime") { BucketHeader("Anytime", anytimeInline.size, MaterialTheme.colorScheme.onSurfaceVariant) }
+                                items(anytimeInline, key = { "all_a_${it.id}" }) { task ->
+                                    TaskRowCard(
+                                        task = task,
+                                        showDateBadge = false,
+                                        today = today,
+                                        onToggle = onToggleTaskCompleted,
+                                        onClick = { onEditTask(task) },
+                                        modifier = Modifier.animateItem()
+                                    )
                                 }
                             }
-                            if (allBuckets.completed.isNotEmpty()) {
-                                item(key = "hdr_completed") {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .clickable { allTasksCompletedExpanded = !allTasksCompletedExpanded }
-                                            .padding(vertical = 8.dp, horizontal = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(
-                                            text = "Completed (${allBuckets.completed.size})",
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Icon(
-                                            imageVector = if (allTasksCompletedExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                                if (allTasksCompletedExpanded) {
-                                    items(allBuckets.completed, key = { "all_c_${it.id}" }) { task ->
-                                        TaskRowCard(task = task, showDateBadge = true, today = today, onToggle = onToggleTaskCompleted, onClick = { onEditTask(task) })
-                                    }
-                                }
-                            }
-                            if (allBuckets.today.isEmpty() && allBuckets.upcoming.isEmpty() && allBuckets.anytime.isEmpty() && allBuckets.completed.isEmpty()) {
+                            if (todayInline.isEmpty() && upcomingInline.isEmpty() && anytimeInline.isEmpty()) {
                                 item(key = "all_empty") {
                                     Surface(
                                         shape = RoundedCornerShape(22.dp),
@@ -532,8 +528,6 @@ private fun BucketHeader(title: String, count: Int, tint: Color) {
 @Composable
 private fun TaskTimelineSectionRow(
     section: TaskTimelineDaySection,
-    completedExpanded: Boolean,
-    onToggleCompletedExpanded: () -> Unit,
     onToggleTask: (Long) -> Unit,
     onEditTask: (TaskEntity) -> Unit,
     onQuickAdd: () -> Unit
@@ -680,6 +674,17 @@ private fun TaskTimelineSectionRow(
                     }
                 }
 
+                // Completed tasks stay directly visible inline right below active tasks
+                section.completedTasks.forEach { task ->
+                    TaskRowCard(
+                        task = task,
+                        showDateBadge = false,
+                        today = section.date,
+                        onToggle = onToggleTask,
+                        onClick = { onEditTask(task) }
+                    )
+                }
+
                 // Inline "+ Add task" button
                 Row(
                     modifier = Modifier
@@ -698,42 +703,6 @@ private fun TaskTimelineSectionRow(
                         color = scheme.onSurfaceVariant
                     )
                 }
-
-                // Collapsible Completed section
-                if (section.completedTasks.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClick = onToggleCompletedExpanded)
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Completed (${section.completedTasks.size})",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = scheme.onSurfaceVariant
-                        )
-                        Icon(
-                            imageVector = if (completedExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                            contentDescription = null,
-                            tint = scheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    if (completedExpanded) {
-                        section.completedTasks.forEach { task ->
-                            TaskRowCard(
-                                task = task,
-                                showDateBadge = false,
-                                today = section.date,
-                                onToggle = onToggleTask,
-                                onClick = { onEditTask(task) }
-                            )
-                        }
-                    }
-                }
             }
         }
     }
@@ -745,16 +714,41 @@ private fun TaskRowCard(
     showDateBadge: Boolean,
     today: LocalDate,
     onToggle: (Long) -> Unit,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
+    val highContrast = LocalHighContrast.current
     val view = LocalView.current
+
+    val customColor = task.colorArgb?.let { Color(it) }
+    val checkAccent = customColor ?: scheme.primary
+    val cardBg = when {
+        customColor != null && !task.isCompleted -> androidx.compose.ui.graphics.lerp(
+            scheme.surfaceContainer,
+            customColor,
+            if (highContrast) 0.14f else 0.08f
+        )
+        customColor != null && task.isCompleted -> androidx.compose.ui.graphics.lerp(
+            scheme.surfaceContainer,
+            customColor,
+            0.05f
+        )
+        else -> scheme.surfaceContainer.copy(alpha = if (task.isCompleted) 0.52f else 0.92f)
+    }
+    val cardBorder = when {
+        highContrast && customColor != null -> BorderStroke(1.5.dp, customColor.copy(alpha = if (task.isCompleted) 0.6f else 1f))
+        highContrast -> BorderStroke(1.25.dp, scheme.outline)
+        else -> null
+    }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = scheme.surfaceContainer.copy(alpha = if (task.isCompleted) 0.5f else 0.92f),
-        modifier = Modifier
+        color = cardBg,
+        border = cardBorder,
+        modifier = modifier
             .fillMaxWidth()
+            .alpha(if (task.isCompleted) 0.55f else 1f)
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .testTag("task_row_${task.id}")
@@ -762,9 +756,19 @@ private fun TaskRowCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 4.dp),
+                .padding(end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (customColor != null) {
+                Box(
+                    modifier = Modifier
+                        .padding(start = 6.dp, end = 2.dp)
+                        .width(if (highContrast) 4.5.dp else 3.5.dp)
+                        .height(28.dp)
+                        .clip(CircleShape)
+                        .background(customColor.copy(alpha = if (task.isCompleted) 0.55f else 1f))
+                )
+            }
             Box(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
@@ -783,11 +787,12 @@ private fun TaskRowCard(
                     modifier = Modifier
                         .size(22.dp)
                         .clip(CircleShape)
-                        .background(if (task.isCompleted) scheme.primary else Color.Transparent)
+                        .background(if (task.isCompleted) checkAccent else Color.Transparent)
                         .border(
-                            width = 2.dp,
+                            width = if (highContrast) 2.5.dp else 2.dp,
                             color = when {
-                                task.isCompleted -> scheme.primary
+                                task.isCompleted -> checkAccent
+                                customColor != null -> customColor
                                 task.isPriority -> scheme.error
                                 else -> scheme.outline
                             },
@@ -796,7 +801,12 @@ private fun TaskRowCard(
                     contentAlignment = Alignment.Center
                 ) {
                     if (task.isCompleted) {
-                        Icon(Icons.Rounded.Check, contentDescription = null, tint = scheme.onPrimary, modifier = Modifier.size(14.dp))
+                        Icon(
+                            Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = if (customColor != null) Color.White else scheme.onPrimary,
+                            modifier = Modifier.size(14.dp)
+                        )
                     }
                 }
             }

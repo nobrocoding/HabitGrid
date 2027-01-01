@@ -2,8 +2,12 @@ package com.example.ui.components
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Visibility
@@ -88,6 +93,7 @@ fun TaskEditorSheet(
     var dueMinutes by remember { mutableStateOf(existingTask?.dueMinutes ?: initialDueMinutes) }
     var isPriority by remember { mutableStateOf(existingTask?.isPriority ?: false) }
     var reminderStyleOverride by remember { mutableStateOf(existingTask?.reminderStyleOverride ?: "DEFAULT") }
+    var selectedColorArgb by remember { mutableStateOf(existingTask?.colorArgb) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -266,6 +272,95 @@ fun TaskEditorSheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
+            // Compact Color Swatch Row (Default/Theme + curated HabitPalettes.accentColors)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Color",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val isDefaultSelected = selectedColorArgb == null
+                    val defaultColor = MaterialTheme.colorScheme.primary
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .clickable { selectedColorArgb = null }
+                            .testTag("task_color_default"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .then(
+                                    if (isDefaultSelected) Modifier.border(2.5.dp, defaultColor, CircleShape)
+                                    else Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                                )
+                                .padding(3.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isDefaultSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "Theme default selected",
+                                    tint = defaultColor,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            } else {
+                                Text(
+                                    text = "Auto",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    com.example.ui.theme.HabitPalettes.accentColors.forEach { swatch ->
+                        val isSelected = selectedColorArgb == swatch.argb
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .clickable { selectedColorArgb = swatch.argb }
+                                .testTag("task_color_${swatch.name.lowercase()}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .then(
+                                        if (isSelected) Modifier.border(2.5.dp, swatch.color, CircleShape)
+                                        else Modifier
+                                    )
+                                    .padding(if (isSelected) 3.dp else 0.dp)
+                                    .clip(CircleShape)
+                                    .background(swatch.color),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "${swatch.name} selected",
+                                        tint = androidx.compose.ui.graphics.Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Per-item Reminder Style override
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -328,7 +423,8 @@ fun TaskEditorSheet(
                             dueMinutes = dueMinutes,
                             isPriority = isPriority,
                             isHidden = existingTask?.isHidden ?: initialHidden,
-                            reminderStyleOverride = reminderStyleOverride
+                            reminderStyleOverride = reminderStyleOverride,
+                            colorArgb = selectedColorArgb
                         )
                         onSave(saved)
                         onDismiss()

@@ -107,7 +107,9 @@ fun AiSettingsSection(
     }
 
     val modelList = remember(aiState.availableModels, preferences.aiAvailableModelsCache) {
-        aiState.availableModels.ifEmpty { preferences.aiAvailableModelsCache }
+        GeminiInsightsClient.mergeWithBuiltInCatalog(
+            aiState.availableModels.ifEmpty { preferences.aiAvailableModelsCache }
+        )
     }
 
     val sectionBorder = if (highContrast) BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline) else null
@@ -660,14 +662,22 @@ private fun GeminiModelPickerSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var searchQuery by remember { mutableStateOf("") }
     var customEntry by remember { mutableStateOf("") }
+    var tierFilter by remember { mutableStateOf("All") } // "All" | "Free" | "Paid"
 
-    val filtered = remember(models, searchQuery) {
+    val filtered = remember(models, searchQuery, tierFilter) {
         val q = searchQuery.trim().lowercase()
-        if (q.isEmpty()) models
-        else models.filter {
-            it.id.lowercase().contains(q) ||
-                it.displayName.lowercase().contains(q) ||
-                it.description.lowercase().contains(q)
+        models.filter { model ->
+            val matchesTier = when (tierFilter) {
+                "Free" -> model.isFreeTier == true || model.badges.any { it.equals("Free", ignoreCase = true) }
+                "Paid" -> model.isFreeTier == false || model.badges.any { it.equals("Paid", ignoreCase = true) }
+                else -> true
+            }
+            val matchesQuery = q.isEmpty() ||
+                model.id.lowercase().contains(q) ||
+                model.displayName.lowercase().contains(q) ||
+                model.description.lowercase().contains(q) ||
+                model.badges.any { it.lowercase().contains(q) }
+            matchesTier && matchesQuery
         }
     }
 
@@ -731,6 +741,22 @@ private fun GeminiModelPickerSheet(
                     .fillMaxWidth()
                     .testTag("ai_model_search_input")
             )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                val options = listOf("All", "Free", "Paid")
+                options.forEachIndexed { idx, label ->
+                    SegmentedButton(
+                        selected = tierFilter == label,
+                        onClick = { tierFilter = label },
+                        shape = SegmentedButtonDefaults.itemShape(idx, options.size),
+                        modifier = Modifier.testTag("ai_model_filter_${label.lowercase()}")
+                    ) {
+                        Text(label, maxLines = 1, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
 
             Spacer(modifier = Modifier.height(10.dp))
 
@@ -816,14 +842,46 @@ private fun GeminiModelPickerSheet(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = model.displayName,
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                                        else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = model.displayName,
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        model.badges.forEach { badge ->
+                                            val badgeBg = when (badge.lowercase()) {
+                                                "free" -> MaterialTheme.colorScheme.tertiaryContainer
+                                                "paid" -> MaterialTheme.colorScheme.secondaryContainer
+                                                "open" -> MaterialTheme.colorScheme.primaryContainer
+                                                else -> MaterialTheme.colorScheme.surfaceContainerHighest
+                                            }
+                                            val badgeFg = when (badge.lowercase()) {
+                                                "free" -> MaterialTheme.colorScheme.onTertiaryContainer
+                                                "paid" -> MaterialTheme.colorScheme.onSecondaryContainer
+                                                "open" -> MaterialTheme.colorScheme.onPrimaryContainer
+                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = badgeBg
+                                            ) {
+                                                Text(
+                                                    text = badge,
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = badgeFg,
+                                                    maxLines = 1,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                     Text(
                                         text = model.id,
                                         style = MaterialTheme.typography.labelSmall,
