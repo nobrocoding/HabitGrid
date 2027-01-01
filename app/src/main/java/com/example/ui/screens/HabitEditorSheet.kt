@@ -143,7 +143,8 @@ fun HabitEditorSheet(
         stackedAfterHabitId: Long?,
         quickStep: Double,
         dailyTargetDecimal: Double?,
-        timeOfDay: String
+        timeOfDay: String,
+        scheduleStartEpochDay: Long?
     ) -> Unit,
     onUpdate: (HabitEntity) -> Unit,
     onToggleArchive: (Long, Boolean) -> Unit,
@@ -192,6 +193,14 @@ fun HabitEditorSheet(
     var scheduledDaysMask by remember(existingHabit) {
         mutableIntStateOf(existingHabit?.scheduledDaysMask ?: HabitEntity.ALL_DAYS_MASK)
     }
+    var scheduleStartEpochDay by remember(existingHabit) {
+        mutableStateOf(
+            existingHabit?.scheduleStartEpochDay
+                ?: existingHabit?.createdAtEpochDay
+                ?: LocalDate.now().toEpochDay()
+        )
+    }
+    var showScheduleStartPicker by remember { mutableStateOf(false) }
 
     // Pause / Vacation state (only shown when editing existing habit)
     var isPaused by remember(existingHabit) { mutableStateOf(existingHabit?.isPaused ?: false) }
@@ -273,7 +282,7 @@ fun HabitEditorSheet(
                     name = it
                     if (showNameError && it.isNotBlank()) showNameError = false
                 },
-                label = { Text("Habit Name") },
+                label = { Text(if (polarity == HabitPolarity.QUIT) "What do you want to quit or limit?" else "Habit Name") },
                 placeholder = { Text(if (polarity == HabitPolarity.QUIT) "e.g., No Late-Night Snacks" else "e.g., Read 20 Pages") },
                 isError = showNameError,
                 supportingText = if (showNameError) {
@@ -337,9 +346,9 @@ fun HabitEditorSheet(
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = if (trackingType == TrackingType.BINARY) {
-                        "Clean days build your streak automatically. Tap Slip only if you break it."
+                        "Tap once to log a clean day, or pick Partially Clean / Slip anytime."
                     } else {
-                        "Stay at or under your daily limit to keep your streak alive."
+                        "Within limit = Fully Clean · up to 150% = Partially Clean · over = Slip."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -543,7 +552,7 @@ fun HabitEditorSheet(
                                     scheduleTargetCount = when (type) {
                                         ScheduleType.TIMES_PER_WEEK -> scheduleTargetCount.coerceIn(1, 6)
                                         ScheduleType.TIMES_PER_MONTH -> scheduleTargetCount.coerceIn(1, 28)
-                                        ScheduleType.INTERVAL -> scheduleTargetCount.coerceIn(2, 30)
+                                        ScheduleType.INTERVAL -> scheduleTargetCount.coerceIn(2, 90)
                                         else -> scheduleTargetCount
                                     }
                                 },
@@ -610,47 +619,114 @@ fun HabitEditorSheet(
                         val (minVal, maxVal, unitLabel) = when (scheduleType) {
                             ScheduleType.TIMES_PER_WEEK -> Triple(1, 6, "times / week")
                             ScheduleType.TIMES_PER_MONTH -> Triple(1, 28, "times / month")
-                            ScheduleType.INTERVAL -> Triple(2, 30, "days")
+                            ScheduleType.INTERVAL -> Triple(2, 90, "days")
                             else -> Triple(1, 1, "")
                         }
                         val prefix = if (scheduleType == ScheduleType.INTERVAL) "Every " else ""
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "$prefix$scheduleTargetCount $unitLabel",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                        Column(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                FilledTonalIconButton(
-                                    onClick = {
-                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                        scheduleTargetCount = (scheduleTargetCount - 1).coerceAtLeast(minVal)
-                                    },
-                                    enabled = scheduleTargetCount > minVal,
-                                    modifier = Modifier.testTag("schedule_count_dec")
+                                Text(
+                                    text = "$prefix$scheduleTargetCount $unitLabel",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Remove, contentDescription = "Decrease")
-                                }
-                                FilledTonalIconButton(
-                                    onClick = {
-                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                        scheduleTargetCount = (scheduleTargetCount + 1).coerceAtMost(maxVal)
-                                    },
-                                    enabled = scheduleTargetCount < maxVal,
-                                    modifier = Modifier.testTag("schedule_count_inc")
-                                ) {
-                                    Icon(Icons.Rounded.Add, contentDescription = "Increase")
+                                    FilledTonalIconButton(
+                                        onClick = {
+                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                            scheduleTargetCount = (scheduleTargetCount - 1).coerceAtLeast(minVal)
+                                        },
+                                        enabled = scheduleTargetCount > minVal,
+                                        modifier = Modifier.testTag("schedule_count_dec")
+                                    ) {
+                                        Icon(Icons.Rounded.Remove, contentDescription = "Decrease")
+                                    }
+                                    FilledTonalIconButton(
+                                        onClick = {
+                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                            scheduleTargetCount = (scheduleTargetCount + 1).coerceAtMost(maxVal)
+                                        },
+                                        enabled = scheduleTargetCount < maxVal,
+                                        modifier = Modifier.testTag("schedule_count_inc")
+                                    ) {
+                                        Icon(Icons.Rounded.Add, contentDescription = "Increase")
+                                    }
                                 }
                             }
+                            if (scheduleType == ScheduleType.INTERVAL) {
+                                val today = remember { LocalDate.now() }
+                                val previewDates = remember(scheduleTargetCount, scheduleStartEpochDay) {
+                                    val previewHabit = HabitEntity(
+                                        name = "",
+                                        createdAtEpochDay = scheduleStartEpochDay,
+                                        scheduleType = ScheduleType.INTERVAL,
+                                        scheduleTargetCount = scheduleTargetCount.coerceIn(2, 90),
+                                        scheduleStartEpochDay = scheduleStartEpochDay
+                                    )
+                                    previewHabit.nextScheduledDates(from = today, count = 3)
+                                }
+                                val previewFmt = remember { DateTimeFormatter.ofPattern("MMM d", Locale.getDefault()) }
+                                val anchorLabel = remember(scheduleStartEpochDay) {
+                                    LocalDate.ofEpochDay(scheduleStartEpochDay).format(previewFmt)
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Next: ${previewDates.joinToString(", ") { it.format(previewFmt) }}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(
+                                        onClick = { showScheduleStartPicker = true },
+                                        modifier = Modifier.testTag("schedule_start_date_button")
+                                    ) {
+                                        Text(
+                                            text = "Start: $anchorLabel",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = selectedAccent
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (showScheduleStartPicker) {
+                        val datePickerState = rememberDatePickerState(
+                            initialSelectedDateMillis = LocalDate.ofEpochDay(scheduleStartEpochDay)
+                                .atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+                        )
+                        DatePickerDialog(
+                            onDismissRequest = { showScheduleStartPicker = false },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    datePickerState.selectedDateMillis?.let { millis ->
+                                        scheduleStartEpochDay = Instant.ofEpochMilli(millis)
+                                            .atZone(ZoneOffset.UTC).toLocalDate().toEpochDay()
+                                    }
+                                    showScheduleStartPicker = false
+                                }) {
+                                    Text("Set")
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { showScheduleStartPicker = false }) {
+                                    Text("Cancel")
+                                }
+                            }
+                        ) {
+                            DatePicker(state = datePickerState)
                         }
                     }
                 }
@@ -1049,9 +1125,12 @@ fun HabitEditorSheet(
                     val normalizedScheduleCount = when (scheduleType) {
                         ScheduleType.TIMES_PER_WEEK -> scheduleTargetCount.coerceIn(1, 6)
                         ScheduleType.TIMES_PER_MONTH -> scheduleTargetCount.coerceIn(1, 28)
-                        ScheduleType.INTERVAL -> scheduleTargetCount.coerceIn(2, 30)
+                        ScheduleType.INTERVAL -> scheduleTargetCount.coerceIn(2, 90)
                         else -> scheduleTargetCount
                     }
+                    val normalizedStartEpoch = if (scheduleType == ScheduleType.INTERVAL) {
+                        scheduleStartEpochDay
+                    } else null
                     val effectiveParentId = stackedAfterHabitId?.takeIf { candidateId ->
                         eligibleParents.any { it.id == candidateId }
                     }
@@ -1074,7 +1153,8 @@ fun HabitEditorSheet(
                             effectiveParentId,
                             parsedQuickStep,
                             storedDecimalTarget,
-                            timeOfDay.name
+                            timeOfDay.name,
+                            normalizedStartEpoch
                         )
                     } else {
                         val todayEpoch = LocalDate.now().toEpochDay()
@@ -1095,6 +1175,7 @@ fun HabitEditorSheet(
                                 reminderEnabled = reminderEnabled && hasTime,
                                 scheduleType = scheduleType,
                                 scheduleTargetCount = normalizedScheduleCount,
+                                scheduleStartEpochDay = normalizedStartEpoch,
                                 polarity = polarity,
                                 isPaused = isPaused,
                                 pausedSinceEpochDay = if (isPaused) (existingHabit.pausedSinceEpochDay ?: todayEpoch) else null,

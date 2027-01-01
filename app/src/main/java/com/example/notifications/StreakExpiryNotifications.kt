@@ -176,6 +176,11 @@ object StreakExpiryNotifications {
             )
 
             val isMutedByOverride = habit.reminderStyleOverride.equals("MUTED", ignoreCase = true)
+            val isDoneOrCheckedIn = if (habit.isQuitHabit) {
+                StreakCalculator.quitCleanStatusForDay(habit, logsMap[today.toEpochDay()]) != com.example.data.local.QuitCleanStatus.UNLOGGED
+            } else {
+                isDoneToday
+            }
             val shouldSchedule = enabled &&
                 !habit.isArchived &&
                 !habit.isHidden &&
@@ -183,8 +188,7 @@ object StreakExpiryNotifications {
                 !isPaused &&
                 !isException &&
                 isDue &&
-                !habit.isQuitHabit &&
-                !isDoneToday &&
+                !isDoneOrCheckedIn &&
                 activeStreak > 0 &&
                 hasNotificationPermission(context)
 
@@ -235,7 +239,12 @@ object StreakExpiryNotifications {
         )
     }
 
-    fun postWarningNotification(context: Context, habitId: Long, habitName: String) {
+    fun postWarningNotification(
+        context: Context,
+        habitId: Long,
+        habitName: String,
+        isQuitHabit: Boolean = false
+    ) {
         if (!hasNotificationPermission(context)) return
         ensureChannel(context)
 
@@ -250,10 +259,15 @@ object StreakExpiryNotifications {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val message = "Hey, your streak is about to expire! If you don't complete $habitName in the next 1 hour, you'll lose your habit and the streak will get destroyed."
+        val title = if (isQuitHabit) "Check in: $habitName" else "1 hour left for $habitName"
+        val message = if (isQuitHabit) {
+            "1 hour left today — check in on your clean streak for $habitName."
+        } else {
+            "Hey, your streak is about to expire! If you don't complete $habitName in the next 1 hour, you'll lose your habit and the streak will get destroyed."
+        }
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
-            .setContentTitle("1 hour left for $habitName")
+            .setContentTitle(title)
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
@@ -292,7 +306,6 @@ class StreakExpiryReceiver : BroadcastReceiver() {
                 ) {
                     return@launch
                 }
-                if (hwl.habit.isQuitHabit) return@launch
                 val logsMap = StreakCalculator.logEntitiesByEpochDay(hwl.logs)
                 val isDue = StreakCalculator.isDueToday(
                     habit = hwl.habit,
@@ -304,7 +317,12 @@ class StreakExpiryReceiver : BroadcastReceiver() {
                     exceptions = exceptionsList
                 )
                 if (!isDue) return@launch
-                val doneToday = StreakCalculator.isSatisfied(hwl.habit, logsMap[today.toEpochDay()])
+                val todayLog = logsMap[today.toEpochDay()]
+                val doneToday = if (hwl.habit.isQuitHabit) {
+                    StreakCalculator.quitCleanStatusForDay(hwl.habit, todayLog) != com.example.data.local.QuitCleanStatus.UNLOGGED
+                } else {
+                    StreakCalculator.isSatisfied(hwl.habit, todayLog)
+                }
                 val streak = StreakCalculator.calculateCurrentStreakFromLogs(
                     habit = hwl.habit,
                     logsByDay = logsMap,
@@ -318,7 +336,8 @@ class StreakExpiryReceiver : BroadcastReceiver() {
                     StreakExpiryNotifications.postWarningNotification(
                         context = context,
                         habitId = habitId,
-                        habitName = hwl.habit.name.ifBlank { fallbackName }
+                        habitName = hwl.habit.name.ifBlank { fallbackName },
+                        isQuitHabit = hwl.habit.isQuitHabit
                     )
                 }
             } finally {

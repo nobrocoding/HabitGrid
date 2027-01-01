@@ -65,6 +65,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.LocalHighContrast
 import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.MotionTokens
+import com.example.ui.theme.pressBounce
 
 enum class AppTab(
     val label: String,
@@ -112,10 +114,7 @@ fun FloatingBottomNavigationOverlay(
     val barHeight = 60.dp
     val capsulePadding = 6.dp
 
-    val pillSpring = spring<androidx.compose.ui.unit.Dp>(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = Spring.StiffnessMedium
-    )
+    val pillSpring = MotionTokens.spatialDp
     val inactiveSlotWidth = 56.dp
     val activeSlotWidths = mapOf(
         AppTab.HABITS to 120.dp,
@@ -220,18 +219,20 @@ fun FloatingBottomNavigationOverlay(
                                 .coerceIn(0f, 1f)
                             val labelAlpha by animateFloatAsState(
                                 targetValue = if (isSelected && revealFraction > 0.25f) 1f else 0f,
-                                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                animationSpec = MotionTokens.snappyFloat,
                                 label = "tab_label_alpha_${tab.name}"
                             )
                             val tintColor = if (isSelected) activeContentColor else scheme.onSurfaceVariant
+                            val tabInteraction = remember(tab) { MutableInteractionSource() }
 
                             Box(
                                 modifier = Modifier
                                     .width(animatedWidth)
                                     .fillMaxHeight()
+                                    .pressBounce(tabInteraction, pressedScale = 0.95f)
                                     .clip(CircleShape)
                                     .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
+                                        interactionSource = tabInteraction,
                                         indication = ripple(bounded = true),
                                         role = Role.Tab
                                     ) {
@@ -286,6 +287,7 @@ fun FloatingBottomNavigationOverlay(
             }
 
             // Detached bottom-right rounded-square heavy-frosted morphing FAB matching the exact capsule height & midline
+            val fabInteraction = remember { MutableInteractionSource() }
             LiquidGlassSurface(
                 backdrop = backdrop,
                 shape = RoundedCornerShape(18.dp),
@@ -297,8 +299,11 @@ fun FloatingBottomNavigationOverlay(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(barHeight)
+                    .pressBounce(fabInteraction, pressedScale = 0.95f)
                     .clip(RoundedCornerShape(18.dp))
                     .clickable(
+                        interactionSource = fabInteraction,
+                        indication = ripple(bounded = true),
                         role = Role.Button,
                         onClick = {
                             HapticsEngine.playTick(context, view, hapticSettings)
@@ -313,14 +318,17 @@ fun FloatingBottomNavigationOverlay(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier.fillMaxSize(),
                     transitionSpec = {
-                        (fadeIn(spring(stiffness = Spring.StiffnessMedium)) +
+                        (fadeIn(MotionTokens.snappyFloat) +
                             scaleIn(
                                 initialScale = 0.72f,
-                                animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium)
+                                animationSpec = MotionTokens.bouncyFloat
                             ))
                             .togetherWith(
-                                fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
-                                    scaleOut(targetScale = 0.72f)
+                                fadeOut(MotionTokens.snappyFloat) +
+                                    scaleOut(
+                                        targetScale = 0.72f,
+                                        animationSpec = MotionTokens.snappyFloat
+                                    )
                             )
                     },
                     label = "morphing_fab_icon"

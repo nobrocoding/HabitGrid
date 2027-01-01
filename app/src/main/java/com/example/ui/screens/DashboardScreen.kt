@@ -110,16 +110,22 @@ import com.example.ui.components.HabitCard
 import com.example.ui.components.LiquidGlassCoinPill
 import com.example.ui.components.LiquidGlassExtendedFab
 import com.example.ui.components.LiquidGlassIconButton
+import com.example.ui.components.SlidingSegmentedTrack
 import com.example.ui.components.TimeOfDaySectionHeader
 import com.example.ui.components.UpNextStackPill
 import com.example.ui.components.bindToGridScroll
 import com.example.ui.components.bindToScroll
 import com.example.ui.components.liquidGlassSource
 import com.example.ui.components.rememberLiquidGlassBackdrop
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import com.example.ui.theme.LocalHighContrast
 import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.MotionTokens
+import com.example.ui.theme.pressBounce
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
@@ -152,6 +158,7 @@ fun DashboardScreen(
     onUpNextDone: (Long) -> Unit = {},
     onUpNextDismiss: () -> Unit = {},
     onSaveDayNote: ((habitId: Long, epochDay: Long, note: String?) -> Unit)? = null,
+    onSaveQuitCleanStatus: ((habitId: Long, epochDay: Long, cleanStatus: Int, note: String?) -> Unit)? = null,
     dailyMotivationLine: String? = null,
     returningHabitLines: Map<Long, String> = emptyMap(),
     /** Reserved slot for future Tasks bottom destination; unused for now. */
@@ -522,9 +529,9 @@ fun DashboardScreen(
                                         modifier = Modifier
                                             .padding(top = 4.dp)
                                             .animateItem(
-                                                fadeInSpec = tween(200),
-                                                fadeOutSpec = tween(160),
-                                                placementSpec = spring(stiffness = 460f, dampingRatio = 0.85f)
+                                                fadeInSpec = MotionTokens.snappyFloat,
+                                                fadeOutSpec = MotionTokens.snappyFloat,
+                                                placementSpec = MotionTokens.spatialIntOffset
                                             )
                                     )
                                 }
@@ -534,7 +541,7 @@ fun DashboardScreen(
                                         val isDragging = draggedHabitId == habitId
                                         val dragScale by animateFloatAsState(
                                             targetValue = if (isDragging) 1.03f else 1f,
-                                            animationSpec = spring(stiffness = 500f, dampingRatio = 0.78f),
+                                            animationSpec = MotionTokens.spatialFloat,
                                             label = "drag_scale_grid_tod_$habitId"
                                         )
                                         val posInGroup = group.items.indexOfFirst { it.habit.id == habitId }
@@ -575,9 +582,9 @@ fun DashboardScreen(
                                             transientMotivationLine = returningHabitLines[habitId],
                                             modifier = Modifier
                                                 .animateItem(
-                                                    fadeInSpec = tween(220),
-                                                    fadeOutSpec = tween(160),
-                                                    placementSpec = spring(stiffness = 460f, dampingRatio = 0.85f)
+                                                    fadeInSpec = MotionTokens.snappyFloat,
+                                                    fadeOutSpec = MotionTokens.snappyFloat,
+                                                    placementSpec = MotionTokens.spatialIntOffset
                                                 )
                                                 .zIndex(if (isDragging) 10f else 0f)
                                                 .graphicsLayer {
@@ -709,7 +716,11 @@ fun DashboardScreen(
                                     },
                                     transientMotivationLine = returningHabitLines[habitId],
                                     modifier = Modifier
-                                        .animateItem()
+                                        .animateItem(
+                                            fadeInSpec = MotionTokens.snappyFloat,
+                                            fadeOutSpec = MotionTokens.snappyFloat,
+                                            placementSpec = MotionTokens.spatialIntOffset
+                                        )
                                         .zIndex(if (isDragging) 10f else 0f)
                                         .graphicsLayer {
                                             scaleX = dragScale
@@ -846,9 +857,9 @@ fun DashboardScreen(
                                         modifier = Modifier
                                             .padding(top = 4.dp)
                                             .animateItem(
-                                                fadeInSpec = tween(200),
-                                                fadeOutSpec = tween(160),
-                                                placementSpec = spring(stiffness = 460f, dampingRatio = 0.85f)
+                                                fadeInSpec = MotionTokens.snappyFloat,
+                                                fadeOutSpec = MotionTokens.snappyFloat,
+                                                placementSpec = MotionTokens.spatialIntOffset
                                             )
                                     )
                                 }
@@ -858,7 +869,7 @@ fun DashboardScreen(
                                         val isDragging = draggedHabitId == habitId
                                         val dragScale by animateFloatAsState(
                                             targetValue = if (isDragging) 1.03f else 1f,
-                                            animationSpec = spring(stiffness = 500f, dampingRatio = 0.78f),
+                                            animationSpec = MotionTokens.spatialFloat,
                                             label = "drag_scale_list_tod_$habitId"
                                         )
                                         val posInGroup = group.items.indexOfFirst { it.habit.id == habitId }
@@ -899,9 +910,9 @@ fun DashboardScreen(
                                             transientMotivationLine = returningHabitLines[habitId],
                                             modifier = Modifier
                                                 .animateItem(
-                                                    fadeInSpec = tween(220),
-                                                    fadeOutSpec = tween(160),
-                                                    placementSpec = spring(stiffness = 460f, dampingRatio = 0.85f)
+                                                    fadeInSpec = MotionTokens.snappyFloat,
+                                                    fadeOutSpec = MotionTokens.snappyFloat,
+                                                    placementSpec = MotionTokens.spatialIntOffset
                                                 )
                                                 .zIndex(if (isDragging) 10f else 0f)
                                                 .graphicsLayer {
@@ -1028,7 +1039,11 @@ fun DashboardScreen(
                                     },
                                     transientMotivationLine = returningHabitLines[habitId],
                                     modifier = Modifier
-                                        .animateItem()
+                                        .animateItem(
+                                            fadeInSpec = MotionTokens.snappyFloat,
+                                            fadeOutSpec = MotionTokens.snappyFloat,
+                                            placementSpec = MotionTokens.spatialIntOffset
+                                        )
                                         .zIndex(if (isDragging) 10f else 0f)
                                         .graphicsLayer {
                                             scaleX = dragScale
@@ -1180,6 +1195,7 @@ fun DashboardScreen(
             initialCount = logEntry?.count ?: 0,
             initialDecimalValue = logEntry?.effectiveCount(),
             initialNote = logEntry?.cleanNote(),
+            initialCleanStatus = com.example.domain.StreakCalculator.quitCleanStatusForDay(hwl.habit, logEntry),
             onDismiss = { selectedDateTarget = null },
             onSaveCount = { newCount ->
                 onSaveDayCount(hwl.habit.id, epochDay, newCount)
@@ -1189,6 +1205,9 @@ fun DashboardScreen(
             },
             onSaveNote = onSaveDayNote?.let { cb ->
                 { note -> cb(hwl.habit.id, epochDay, note) }
+            },
+            onSaveQuitCleanStatus = onSaveQuitCleanStatus?.let { cb ->
+                { status, note -> cb(hwl.habit.id, epochDay, status, note) }
             }
         )
     }
@@ -1310,6 +1329,7 @@ private fun DashboardHeaderBlock(
             allCount = uiState.allHabits.size,
             activeCount = uiState.activeCount,
             archivedCount = uiState.archivedCount,
+            quitCount = uiState.quitCount,
             onSelectFilter = onSelectFilter
         )
         // Compact frosted quick actions for Exceptions & one-tap Sick today
@@ -1408,36 +1428,40 @@ private fun DashboardHeaderBlock(
                 .fillMaxWidth()
                 .testTag("grid_density_segmented_row")
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            SlidingSegmentedTrack(
+                selectedIndex = GridDensity.entries.indexOf(gridDensity).coerceAtLeast(0),
+                itemCount = GridDensity.entries.size,
+                indicatorColor = MaterialTheme.colorScheme.primary,
+                height = 48.dp,
+                spacing = 4.dp,
+                modifier = Modifier.padding(4.dp)
             ) {
                 GridDensity.entries.forEach { density ->
                     val selected = gridDensity == density
-                    Surface(
-                        shape = CircleShape,
-                        color = if (selected) MaterialTheme.colorScheme.primary
-                        else Color.Transparent,
-                        onClick = {
-                            HapticsEngine.playTick(context, view, hapticSettings)
-                            onSelectGridDensity(density)
-                        },
+                    val interaction = remember(density) { MutableInteractionSource() }
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
+                            .pressBounce(interaction, pressedScale = 0.96f)
+                            .clip(CircleShape)
+                            .clickable(
+                                interactionSource = interaction,
+                                indication = androidx.compose.material3.ripple(bounded = true)
+                            ) {
+                                HapticsEngine.playTick(context, view, hapticSettings)
+                                onSelectGridDensity(density)
+                            }
                             .testTag("density_segment_${density.name.lowercase()}")
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = density.label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (selected) MaterialTheme.colorScheme.onPrimary
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
-                            )
-                        }
+                        Text(
+                            text = density.label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (selected) MaterialTheme.colorScheme.onPrimary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
                     }
                 }
             }

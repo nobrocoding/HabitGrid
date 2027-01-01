@@ -80,6 +80,7 @@ object WidgetDataLoader {
                 .filter { !it.isArchived && !it.isHidden }
                 .mapNotNull { dao.getHabitWithLogs(it.id) }
 
+            val exceptions = dao.getAllExceptions()
             val todayEpoch = today.toEpochDay()
             var scheduledCount = 0
             var doneCount = 0
@@ -87,12 +88,16 @@ object WidgetDataLoader {
             for (hwl in activeHabits) {
                 val habit = hwl.habit
                 val logsMap = StreakCalculator.logEntitiesByEpochDay(hwl.logs)
-                val isPaused = habit.isPausedOn(
-                    date = today,
+                val isDue = StreakCalculator.isDueToday(
+                    habit = habit,
+                    logsByDay = logsMap,
+                    today = today,
+                    weekStartDay = preferences.weekStartDay.dayOfWeek,
                     globalVacationEnabled = preferences.vacationModeEnabled,
-                    globalVacationSinceEpochDay = preferences.vacationSinceEpochDay
+                    globalVacationSinceEpochDay = preferences.vacationSinceEpochDay,
+                    exceptions = exceptions
                 )
-                if (!isPaused && habit.isScheduledOnDate(today)) {
+                if (isDue) {
                     scheduledCount++
                     if (StreakCalculator.isSatisfied(habit, logsMap[todayEpoch])) {
                         doneCount++

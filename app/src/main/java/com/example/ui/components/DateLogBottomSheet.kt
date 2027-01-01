@@ -68,7 +68,9 @@ fun DateLogBottomSheet(
     initialDecimalValue: Double? = null,
     onSaveDecimalValue: ((Double) -> Unit)? = null,
     initialNote: String? = null,
-    onSaveNote: ((String?) -> Unit)? = null
+    onSaveNote: ((String?) -> Unit)? = null,
+    initialCleanStatus: Int = com.example.data.local.QuitCleanStatus.UNLOGGED,
+    onSaveQuitCleanStatus: ((Int, String?) -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val view = LocalView.current
@@ -85,6 +87,7 @@ fun DateLogBottomSheet(
     var currentValue by remember(epochDay, startValue) { mutableDoubleStateOf(startValue) }
     var textInput by remember(epochDay, startValue) { mutableStateOf(UnitCatalog.formatValue(startValue)) }
     var noteInput by remember(epochDay, initialNote) { mutableStateOf(initialNote.orEmpty()) }
+    var selectedCleanStatus by remember(epochDay, initialCleanStatus) { mutableStateOf(initialCleanStatus) }
 
     fun saveValueAndNote(value: Double) {
         val clean = ((value.coerceAtLeast(0.0)) * 10_000.0).roundToInt() / 10_000.0
@@ -146,7 +149,190 @@ fun DateLogBottomSheet(
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            if (habit.trackingType == TrackingType.BINARY) {
+            if (habit.isQuitHabit && habit.trackingType == TrackingType.BINARY) {
+                Text(
+                    text = "How did this day go?",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val slipSelected = selectedCleanStatus == com.example.data.local.QuitCleanStatus.SLIP
+                    val partialSelected = selectedCleanStatus == com.example.data.local.QuitCleanStatus.PARTIAL
+                    val cleanSelected = selectedCleanStatus == com.example.data.local.QuitCleanStatus.CLEAN
+                    val chipModifier = Modifier
+                        .weight(1f)
+                        .height(52.dp)
+
+                    Surface(
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            selectedCleanStatus = com.example.data.local.QuitCleanStatus.SLIP
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (slipSelected) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainer,
+                        border = androidx.compose.foundation.BorderStroke(
+                            if (slipSelected) 1.5.dp else 0.75.dp,
+                            if (slipSelected) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = chipModifier.testTag("date_log_quit_slip")
+                    ) {
+                        androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "Slip",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (slipSelected) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            selectedCleanStatus = com.example.data.local.QuitCleanStatus.PARTIAL
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (partialSelected) accent.copy(alpha = 0.24f) else MaterialTheme.colorScheme.surfaceContainer,
+                        border = androidx.compose.foundation.BorderStroke(
+                            if (partialSelected) 1.5.dp else 0.75.dp,
+                            if (partialSelected) accent.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = chipModifier.testTag("date_log_quit_partial")
+                    ) {
+                        androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "Partial",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (partialSelected) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (partialSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                            selectedCleanStatus = com.example.data.local.QuitCleanStatus.CLEAN
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (cleanSelected) accent else MaterialTheme.colorScheme.surfaceContainer,
+                        border = if (cleanSelected) null else androidx.compose.foundation.BorderStroke(
+                            0.75.dp,
+                            MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = chipModifier.testTag("date_log_quit_clean")
+                    ) {
+                        androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "Clean",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = if (cleanSelected) Color.White else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+                if (selectedCleanStatus == com.example.data.local.QuitCleanStatus.SLIP) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "No shame — every day is a fresh start tomorrow.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (onSaveNote != null || onSaveQuitCleanStatus != null) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    OutlinedTextField(
+                        value = noteInput,
+                        onValueChange = { raw ->
+                            noteInput = raw.replace('\n', ' ').take(140)
+                        },
+                        label = { Text("1-line note (optional)") },
+                        placeholder = { Text("Trigger, win, or quick reflection") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.EditNote,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        trailingIcon = if (noteInput.isNotEmpty()) {
+                            {
+                                IconButton(
+                                    onClick = { noteInput = "" },
+                                    modifier = Modifier.testTag("date_log_note_clear")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Clear note"
+                                    )
+                                }
+                            }
+                        } else null,
+                        singleLine = true,
+                        supportingText = { Text("${noteInput.length}/140") },
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("date_log_note_input")
+                    )
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            val cleanedNote = noteInput.trim().replace('\n', ' ').take(140).takeIf { it.isNotEmpty() }
+                            if (onSaveQuitCleanStatus != null) {
+                                onSaveQuitCleanStatus(com.example.data.local.QuitCleanStatus.UNLOGGED, cleanedNote)
+                            } else {
+                                saveValueAndNote(0.0)
+                            }
+                            onDismiss()
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .testTag("date_log_quit_clear")
+                    ) {
+                        Text("Clear")
+                    }
+                    Button(
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                            val cleanedNote = noteInput.trim().replace('\n', ' ').take(140).takeIf { it.isNotEmpty() }
+                            val targetStatus = if (selectedCleanStatus == com.example.data.local.QuitCleanStatus.UNLOGGED) {
+                                com.example.data.local.QuitCleanStatus.CLEAN
+                            } else selectedCleanStatus
+                            if (onSaveQuitCleanStatus != null) {
+                                onSaveQuitCleanStatus(targetStatus, cleanedNote)
+                            } else {
+                                saveValueAndNote(if (targetStatus == com.example.data.local.QuitCleanStatus.SLIP) 1.0 else 0.0)
+                            }
+                            onDismiss()
+                        },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = accent),
+                        modifier = Modifier
+                            .weight(1.4f)
+                            .height(50.dp)
+                            .testTag("date_log_quit_save")
+                    ) {
+                        Text("Save Status")
+                    }
+                }
+            } else if (habit.trackingType == TrackingType.BINARY) {
                 val completed = currentValue >= 0.9999
                 Row(
                     modifier = Modifier.fillMaxWidth(),

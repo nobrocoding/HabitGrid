@@ -59,9 +59,10 @@ import com.example.security.AppLockManager
 import com.example.security.AppLockOverlay
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.draw.clipToBounds
 import com.example.data.local.TaskEntity
@@ -71,6 +72,7 @@ import com.example.navigation.AppIntegrationManager
 import com.example.ui.components.AppTab
 import com.example.ui.components.FloatingBottomNavigationOverlay
 import com.example.ui.components.TaskEditorSheet
+import com.example.ui.components.liquidGlassSource
 import com.example.ui.components.rememberLiquidGlassBackdrop
 import com.example.ui.screens.PrivateVaultScreen
 import com.example.ui.screens.TasksScreen
@@ -79,6 +81,7 @@ import com.example.ui.theme.HabitGridTheme
 import com.example.ui.theme.HabitPalettes
 import com.example.ui.theme.LocalHighContrast
 import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.MotionTokens
 import com.example.widget.WidgetMidnightScheduler
 import java.time.LocalDate
 import kotlinx.serialization.Serializable
@@ -354,13 +357,19 @@ class MainActivity : FragmentActivity() {
                 )
             }
 
-            // Sync scheduled full-screen habit reminder alarms whenever habits or vacation mode change.
-            LaunchedEffect(dashboardState.allHabits, preferences.vacationModeEnabled) {
+            // Sync scheduled full-screen habit reminder alarms whenever habits, vacation mode, or week start change.
+            LaunchedEffect(dashboardState.allHabits, preferences.vacationModeEnabled, preferences.weekStartDay) {
                 HabitReminderScheduler.syncHabitReminders(
                     context = applicationContext,
                     habitsWithLogs = dashboardState.allHabits,
-                    globalVacationEnabled = preferences.vacationModeEnabled
+                    globalVacationEnabled = preferences.vacationModeEnabled,
+                    weekStartDay = preferences.weekStartDay.dayOfWeek
                 )
+            }
+
+            // Sync task reminders (including repeating task occurrences) whenever tasks update.
+            LaunchedEffect(tasks) {
+                com.example.notifications.TaskReminderScheduler.syncAllTasks(applicationContext, tasks)
             }
 
             val hapticSettings = remember(preferences) { preferences.toHapticSettings() }
@@ -617,53 +626,49 @@ class MainActivity : FragmentActivity() {
                     MaterialTheme.colorScheme.secondary
                 )
 
-                Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                ) {
                     NavHost(
                         navController = navController,
                         startDestination = DashboardRoute,
                         enterTransition = {
                             slideIntoContainer(
-                                towards = androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection.Start,
-                                animationSpec = androidx.compose.animation.core.tween(
-                                    durationMillis = 220,
-                                    easing = androidx.compose.animation.core.FastOutSlowInEasing
-                                )
+                                towards = AnimatedContentTransitionScope.SlideDirection.Start,
+                                animationSpec = MotionTokens.spatialIntOffset
                             )
                         },
                         exitTransition = {
                             slideOutOfContainer(
-                                towards = androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection.Start,
-                                animationSpec = androidx.compose.animation.core.tween(
-                                    durationMillis = 220,
-                                    easing = androidx.compose.animation.core.FastOutSlowInEasing
-                                ),
+                                towards = AnimatedContentTransitionScope.SlideDirection.Start,
+                                animationSpec = MotionTokens.spatialIntOffset,
                                 targetOffset = { it / 4 }
                             )
                         },
                         popEnterTransition = {
                             slideIntoContainer(
-                                towards = androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection.End,
-                                animationSpec = androidx.compose.animation.core.tween(
-                                    durationMillis = 220,
-                                    easing = androidx.compose.animation.core.FastOutSlowInEasing
-                                ),
+                                towards = AnimatedContentTransitionScope.SlideDirection.End,
+                                animationSpec = MotionTokens.spatialIntOffset,
                                 initialOffset = { it / 4 }
                             )
                         },
                         popExitTransition = {
                             slideOutOfContainer(
-                                towards = androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection.End,
-                                animationSpec = androidx.compose.animation.core.tween(
-                                    durationMillis = 220,
-                                    easing = androidx.compose.animation.core.FastOutSlowInEasing
-                                )
+                                towards = AnimatedContentTransitionScope.SlideDirection.End,
+                                animationSpec = MotionTokens.spatialIntOffset
                             )
                         }
                     ) {
                         composable<DashboardRoute> {
+                            // Single persistent backdrop captured over the sliding AnimatedContent wrapper
+                            // so the floating bottom bar blur never snaps or flashes on frame 1 of tab switches.
+                            val dockBackdrop = rememberLiquidGlassBackdrop()
                             val habitsBackdrop = rememberLiquidGlassBackdrop()
                             val tasksBackdrop = rememberLiquidGlassBackdrop()
-                            val activeBarBackdrop = if (activeTab == AppTab.HABITS) habitsBackdrop else tasksBackdrop
+                            habitsBackdrop.parentBackdrop = dockBackdrop
+                            tasksBackdrop.parentBackdrop = dockBackdrop
                             BackHandler(enabled = activeTab != AppTab.HABITS) {
                                 activeTab = AppTab.HABITS
                             }
@@ -671,24 +676,40 @@ class MainActivity : FragmentActivity() {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .background(MaterialTheme.colorScheme.surface)
+                                    .background(MaterialTheme.colorScheme.background)
                             ) {
-                                AnimatedContent(
-                                    targetState = activeTab,
-                                    transitionSpec = {
-                                        fadeIn(animationSpec = tween(150)) togetherWith
-                                            ExitTransition.None
-                                    },
+                                Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .clipToBounds(),
-                                    label = "main_tab_switch"
-                                ) { tab ->
-                                    Box(
+                                        .background(MaterialTheme.colorScheme.background)
+                                        .liquidGlassSource(dockBackdrop)
+                                ) {
+                                    AnimatedContent(
+                                        targetState = activeTab,
+                                        transitionSpec = {
+                                            val forward = targetState.ordinal > initialState.ordinal
+                                            val transform = if (forward) {
+                                                slideInHorizontally(animationSpec = MotionTokens.tabSlideOffset) { it } togetherWith
+                                                    slideOutHorizontally(animationSpec = MotionTokens.tabSlideOffset) { -it / 4 }
+                                            } else {
+                                                slideInHorizontally(animationSpec = MotionTokens.tabSlideOffset) { -it } togetherWith
+                                                    slideOutHorizontally(animationSpec = MotionTokens.tabSlideOffset) { it / 4 }
+                                            }
+                                            transform.apply {
+                                                targetContentZIndex = 1f
+                                            }.using(SizeTransform(clip = false))
+                                        },
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .background(MaterialTheme.colorScheme.surface)
-                                    ) {
+                                            .background(MaterialTheme.colorScheme.background)
+                                            .clipToBounds(),
+                                        label = "main_tab_switch"
+                                    ) { tab ->
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(MaterialTheme.colorScheme.background)
+                                        ) {
                                     when (tab) {
                                         AppTab.HABITS -> {
                                             DashboardScreen(
@@ -733,6 +754,7 @@ class MainActivity : FragmentActivity() {
                                                 onUpNextDone = viewModel::completeUpNextHabit,
                                                 onUpNextDismiss = viewModel::dismissUpNextPrompt,
                                                 onSaveDayNote = viewModel::saveNoteForDay,
+                                                onSaveQuitCleanStatus = viewModel::setQuitCleanStatus,
                                                 dailyMotivationLine = dailyMotivationLine,
                                                 returningHabitLines = returningHabitLines,
                                                 showFab = !preferences.tasksFeatureEnabled,
@@ -766,9 +788,11 @@ class MainActivity : FragmentActivity() {
                                                     taskInitialDueEpoch = epoch
                                                     showTaskEditorSheet = true
                                                 },
-                                                hapticsEnabled = preferences.hapticsEnabled
+                                                hapticsEnabled = preferences.hapticsEnabled,
+                                                weekStartDay = preferences.weekStartDay.dayOfWeek
                                             )
                                         }
+                                    }
                                     }
                                     }
                                 }
@@ -776,7 +800,7 @@ class MainActivity : FragmentActivity() {
                                 if (preferences.tasksFeatureEnabled) {
                                     FloatingBottomNavigationOverlay(
                                         activeTab = activeTab,
-                                        backdrop = activeBarBackdrop,
+                                        backdrop = dockBackdrop,
                                         onSelectTab = { activeTab = it },
                                         onFabClick = {
                                             when (activeTab) {
@@ -820,7 +844,10 @@ class MainActivity : FragmentActivity() {
                                 onOpenWrapped = { summary ->
                                     activeWrappedSummary = summary
                                 },
-                                motivationLine = dailyMotivationLine
+                                motivationLine = dailyMotivationLine,
+                                onSaveQuitCleanStatus = viewModel::setQuitCleanStatus,
+                                onSaveDayCountDecimal = viewModel::setCountForDayDecimal,
+                                onSaveDayNote = viewModel::saveNoteForDay
                             )
                         }
 
@@ -893,6 +920,7 @@ class MainActivity : FragmentActivity() {
                                 onTogglePause = { habitId, paused -> viewModel.setHabitPaused(habitId, paused) },
                                 onOpenMilestoneCard = { data -> activeMilestoneCard = data },
                                 onSaveDayNote = viewModel::saveNoteForDay,
+                                onSaveQuitCleanStatus = viewModel::setQuitCleanStatus,
                                 motivationLine = if (canShowGeminiMotivation) habitDetailMotivationLines[route.habitId] else null
                             )
                         }
@@ -1207,6 +1235,7 @@ class MainActivity : FragmentActivity() {
                                 activeMilestoneCard = data
                             },
                             onSaveDayNote = viewModel::saveNoteForDay,
+                            onSaveQuitCleanStatus = viewModel::setQuitCleanStatus,
                             motivationLine = if (canShowGeminiMotivation) habitDetailMotivationLines[detailHabitWithLogs.habit.id] else null
                         )
                     }
@@ -1339,7 +1368,7 @@ class MainActivity : FragmentActivity() {
                             editingHabit = null
                             creatingHiddenHabit = false
                         },
-                        onCreate = { name, desc, iconKey, colorArgb, trackingType, dailyTarget, unit, hour, min, mask, reminder, schedType, schedCount, polarity, stackId, step, decTarget, timeOfDay ->
+                        onCreate = { name, desc, iconKey, colorArgb, trackingType, dailyTarget, unit, hour, min, mask, reminder, schedType, schedCount, polarity, stackId, step, decTarget, timeOfDay, scheduleStartEpochDay ->
                             viewModel.createHabit(
                                 name = name,
                                 description = desc,
@@ -1359,7 +1388,8 @@ class MainActivity : FragmentActivity() {
                                 quickStep = step,
                                 dailyTargetDecimal = decTarget,
                                 isHidden = creatingHiddenHabit,
-                                timeOfDay = timeOfDay
+                                timeOfDay = timeOfDay,
+                                scheduleStartEpochDay = scheduleStartEpochDay
                             )
                             creatingHiddenHabit = false
                         },
@@ -1401,7 +1431,8 @@ class MainActivity : FragmentActivity() {
                         },
                         onSave = viewModel::saveTask,
                         onDelete = viewModel::deleteTask,
-                        onToggleHidden = viewModel::setTaskHidden
+                        onToggleHidden = viewModel::setTaskHidden,
+                        weekStartDay = preferences.weekStartDay.dayOfWeek
                     )
                 }
             }

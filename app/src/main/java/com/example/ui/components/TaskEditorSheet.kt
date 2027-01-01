@@ -2,6 +2,11 @@ package com.example.ui.components
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,17 +25,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,26 +47,45 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import android.view.HapticFeedbackConstants
+import com.example.data.local.HabitEntity
 import com.example.data.local.TaskEntity
 import com.example.data.local.TaskListEntity
+import com.example.data.local.TaskRepeatType
+import com.example.domain.HeatmapGridBuilder
 import com.example.domain.PlanAndTasksDomain
+import com.example.domain.TaskRecurrence
+import com.example.ui.theme.MotionTokens
+import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.format.TextStyle
+import java.util.Locale
+
+private enum class TaskRepeatEndMode(val label: String) {
+    NEVER("Never"),
+    ON_DATE("On date"),
+    AFTER_COUNT("After N times")
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -74,9 +102,11 @@ fun TaskEditorSheet(
     onSave: (TaskEntity) -> Unit,
     onDelete: (Long) -> Unit,
     onToggleHidden: ((Long, Boolean) -> Unit)? = null,
-    initialHidden: Boolean = false
+    initialHidden: Boolean = false,
+    weekStartDay: DayOfWeek = DayOfWeek.MONDAY
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val effectiveLists = remember(taskLists) {
         taskLists.ifEmpty { listOf(TaskListEntity(id = 1L, name = "My Tasks", isDefault = true)) }
@@ -98,6 +128,35 @@ fun TaskEditorSheet(
     var reminderStyleOverride by remember { mutableStateOf(existingTask?.reminderStyleOverride ?: "DEFAULT") }
     var selectedColorArgb by remember { mutableStateOf(existingTask?.colorArgb) }
     var showAddLinkDialog by remember { mutableStateOf(false) }
+
+    // Repeating task state
+    var repeatType by remember {
+        mutableStateOf(existingTask?.parsedRepeatType() ?: TaskRepeatType.NONE)
+    }
+    var repeatInterval by remember {
+        mutableIntStateOf((existingTask?.repeatInterval ?: 2).coerceIn(2, 90))
+    }
+    var repeatDaysMask by remember {
+        mutableIntStateOf(
+            existingTask?.repeatDaysMask?.takeIf { it != 0 }
+                ?: (1 shl ((dueEpochDay?.let { LocalDate.ofEpochDay(it) } ?: today).dayOfWeek.value - 1))
+        )
+    }
+    var repeatEndMode by remember {
+        mutableStateOf(
+            when {
+                existingTask?.repeatEndEpochDay != null -> TaskRepeatEndMode.ON_DATE
+                existingTask?.repeatMaxOccurrences != null -> TaskRepeatEndMode.AFTER_COUNT
+                else -> TaskRepeatEndMode.NEVER
+            }
+        )
+    }
+    var repeatEndEpochDay by remember {
+        mutableStateOf(existingTask?.repeatEndEpochDay ?: today.plusMonths(1).toEpochDay())
+    }
+    var repeatMaxOccurrences by remember {
+        mutableIntStateOf((existingTask?.repeatMaxOccurrences ?: 5).coerceIn(1, 100))
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -243,6 +302,256 @@ fun TaskEditorSheet(
                     if (dueMinutes != null) {
                         TextButton(onClick = { dueMinutes = null }) {
                             Text("Clear time")
+                        }
+                    }
+                }
+            }
+
+            // Repeating / Recurring Task Selector
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Repeat,
+                        contentDescription = null,
+                        tint = if (repeatType != TaskRepeatType.NONE) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Repeat",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TaskRepeatType.entries.forEach { option ->
+                        FilterChip(
+                            selected = repeatType == option,
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                repeatType = option
+                                if (option != TaskRepeatType.NONE && dueEpochDay == null) {
+                                    dueEpochDay = todayEpoch
+                                }
+                                if (option == TaskRepeatType.WEEKLY && repeatDaysMask == 0) {
+                                    val baseDate = dueEpochDay?.let { LocalDate.ofEpochDay(it) } ?: today
+                                    repeatDaysMask = 1 shl (baseDate.dayOfWeek.value - 1)
+                                }
+                            },
+                            label = { Text(option.label, maxLines = 1, fontWeight = FontWeight.SemiBold) },
+                            modifier = Modifier.testTag("task_repeat_${option.name.lowercase()}")
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = repeatType == TaskRepeatType.WEEKLY,
+                    enter = expandVertically(MotionTokens.spatialIntSize) + fadeIn(MotionTokens.snappyFloat),
+                    exit = shrinkVertically(MotionTokens.spatialIntSize) + fadeOut(MotionTokens.snappyFloat)
+                ) {
+                    val orderedDays = remember(weekStartDay) { HeatmapGridBuilder.weekdaySequence(weekStartDay) }
+                    val accent = selectedColorArgb?.let { Color(it) } ?: MaterialTheme.colorScheme.primary
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        orderedDays.forEach { dow ->
+                            val selected = HabitEntity.isDaySelected(repeatDaysMask, dow)
+                            Surface(
+                                shape = CircleShape,
+                                color = if (selected) accent else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                        repeatDaysMask = HabitEntity.toggleDayBit(repeatDaysMask, dow)
+                                    }
+                                    .testTag("task_repeat_day_${dow.name.lowercase()}")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = dow.getDisplayName(TextStyle.NARROW, Locale.getDefault()),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = repeatType == TaskRepeatType.EVERY_N_DAYS,
+                    enter = expandVertically(MotionTokens.spatialIntSize) + fadeIn(MotionTokens.snappyFloat),
+                    exit = shrinkVertically(MotionTokens.spatialIntSize) + fadeOut(MotionTokens.snappyFloat)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Every $repeatInterval days",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilledTonalIconButton(
+                                onClick = {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    repeatInterval = (repeatInterval - 1).coerceAtLeast(2)
+                                },
+                                enabled = repeatInterval > 2,
+                                modifier = Modifier.testTag("task_repeat_interval_dec")
+                            ) {
+                                Icon(Icons.Rounded.Remove, contentDescription = "Decrease interval")
+                            }
+                            FilledTonalIconButton(
+                                onClick = {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    repeatInterval = (repeatInterval + 1).coerceAtMost(90)
+                                },
+                                enabled = repeatInterval < 90,
+                                modifier = Modifier.testTag("task_repeat_interval_inc")
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = "Increase interval")
+                            }
+                        }
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = repeatType != TaskRepeatType.NONE,
+                    enter = expandVertically(MotionTokens.spatialIntSize) + fadeIn(MotionTokens.snappyFloat),
+                    exit = shrinkVertically(MotionTokens.spatialIntSize) + fadeOut(MotionTokens.snappyFloat)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val previewTask = remember(
+                            dueEpochDay,
+                            repeatType,
+                            repeatInterval,
+                            repeatDaysMask,
+                            repeatEndMode,
+                            repeatEndEpochDay,
+                            repeatMaxOccurrences,
+                            existingTask?.repeatOccurrenceCount
+                        ) {
+                            TaskEntity(
+                                title = "",
+                                dueEpochDay = dueEpochDay ?: todayEpoch,
+                                repeatType = repeatType.name,
+                                repeatInterval = repeatInterval,
+                                repeatDaysMask = if (repeatType == TaskRepeatType.WEEKLY) repeatDaysMask else 0,
+                                repeatEndEpochDay = if (repeatEndMode == TaskRepeatEndMode.ON_DATE) repeatEndEpochDay else null,
+                                repeatMaxOccurrences = if (repeatEndMode == TaskRepeatEndMode.AFTER_COUNT) repeatMaxOccurrences else null,
+                                repeatOccurrenceCount = existingTask?.repeatOccurrenceCount ?: 0
+                            )
+                        }
+                        val nextCaption = remember(previewTask, today) {
+                            TaskRecurrence.formatNextDatesCaption(previewTask, today, count = 3)
+                        }
+                        if (nextCaption != null) {
+                            Text(
+                                text = nextCaption,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (repeatType == TaskRepeatType.MONTHLY && (dueEpochDay?.let { LocalDate.ofEpochDay(it).dayOfMonth } ?: today.dayOfMonth) >= 29) {
+                            Text(
+                                text = "Shorter months automatically use the last day of the month.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                            )
+                        }
+
+                        Text(
+                            text = "Ends",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            TaskRepeatEndMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = repeatEndMode == mode,
+                                    onClick = {
+                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                        repeatEndMode = mode
+                                    },
+                                    label = { Text(mode.label, maxLines = 1) },
+                                    modifier = Modifier.testTag("task_repeat_end_${mode.name.lowercase()}")
+                                )
+                            }
+                        }
+
+                        if (repeatEndMode == TaskRepeatEndMode.ON_DATE) {
+                            FilterChip(
+                                selected = true,
+                                onClick = {
+                                    val base = LocalDate.ofEpochDay(repeatEndEpochDay)
+                                    DatePickerDialog(
+                                        context,
+                                        { _, y, m, d -> repeatEndEpochDay = LocalDate.of(y, m + 1, d).toEpochDay() },
+                                        base.year,
+                                        base.monthValue - 1,
+                                        base.dayOfMonth
+                                    ).show()
+                                },
+                                leadingIcon = { Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                label = { Text("Until ${PlanAndTasksDomain.formatShortDate(LocalDate.ofEpochDay(repeatEndEpochDay))}") },
+                                modifier = Modifier.testTag("task_repeat_end_date_picker")
+                            )
+                        } else if (repeatEndMode == TaskRepeatEndMode.AFTER_COUNT) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "After $repeatMaxOccurrences ${if (repeatMaxOccurrences == 1) "time" else "times"}",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    FilledTonalIconButton(
+                                        onClick = {
+                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                            repeatMaxOccurrences = (repeatMaxOccurrences - 1).coerceAtLeast(1)
+                                        },
+                                        enabled = repeatMaxOccurrences > 1
+                                    ) {
+                                        Icon(Icons.Rounded.Remove, contentDescription = "Decrease count")
+                                    }
+                                    FilledTonalIconButton(
+                                        onClick = {
+                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                            repeatMaxOccurrences = (repeatMaxOccurrences + 1).coerceAtMost(100)
+                                        },
+                                        enabled = repeatMaxOccurrences < 100
+                                    ) {
+                                        Icon(Icons.Rounded.Add, contentDescription = "Increase count")
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -491,16 +800,27 @@ fun TaskEditorSheet(
                 Spacer(modifier = Modifier.weight(1f))
                 Button(
                     onClick = {
+                        val isRep = repeatType != TaskRepeatType.NONE
+                        val outDueEpoch = if (isRep && dueEpochDay == null) today.toEpochDay() else dueEpochDay
+                        val outEndEpoch = if (isRep && repeatEndMode == TaskRepeatEndMode.ON_DATE) repeatEndEpochDay else null
+                        val outMaxOcc = if (isRep && repeatEndMode == TaskRepeatEndMode.AFTER_COUNT) repeatMaxOccurrences.coerceIn(1, 100) else null
                         val saved = (existingTask ?: TaskEntity(title = "", isHidden = initialHidden)).copy(
                             listId = listId,
                             title = title.trim().ifBlank { "Untitled task" },
                             notes = notes.trim(),
-                            dueEpochDay = dueEpochDay,
+                            dueEpochDay = outDueEpoch,
                             dueMinutes = dueMinutes,
                             isPriority = isPriority,
                             isHidden = existingTask?.isHidden ?: initialHidden,
                             reminderStyleOverride = reminderStyleOverride,
-                            colorArgb = selectedColorArgb
+                            colorArgb = selectedColorArgb,
+                            repeatType = repeatType.name,
+                            repeatInterval = if (repeatType == TaskRepeatType.EVERY_N_DAYS) repeatInterval.coerceIn(2, 90) else 1,
+                            repeatDaysMask = if (repeatType == TaskRepeatType.WEEKLY) (repeatDaysMask and HabitEntity.ALL_DAYS_MASK) else 0,
+                            repeatEndEpochDay = outEndEpoch,
+                            repeatMaxOccurrences = outMaxOcc,
+                            repeatOccurrenceCount = if (isRep) (existingTask?.repeatOccurrenceCount ?: 0) else 0,
+                            repeatSeriesId = if (isRep) existingTask?.repeatSeriesId else null
                         )
                         onSave(saved)
                         onDismiss()

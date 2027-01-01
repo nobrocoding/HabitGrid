@@ -187,6 +187,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".notifications.TaskReminderReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".widget.MidnightWidgetRefreshReceiver"
             android:exported="false">
             <intent-filter>

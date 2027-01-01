@@ -125,6 +125,7 @@ fun HabitDetailSheet(
     onTogglePause: (habitId: Long, paused: Boolean) -> Unit = { _, _ -> },
     onOpenMilestoneCard: (com.example.domain.MilestoneCardData) -> Unit = {},
     onSaveDayNote: ((habitId: Long, epochDay: Long, note: String?) -> Unit)? = null,
+    onSaveQuitCleanStatus: ((habitId: Long, epochDay: Long, cleanStatus: Int, note: String?) -> Unit)? = null,
     motivationLine: String? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -143,6 +144,10 @@ fun HabitDetailSheet(
     val revivedDays = remember(habitWithLogs.logs) { StreakCalculator.revivedDaysSet(habitWithLogs.logs) }
     val notesDays = remember(habitWithLogs.logs) {
         habitWithLogs.logs.asSequence().filter { it.cleanNote() != null }.map { it.epochDay }.toSet()
+    }
+    val cleanStatusMap = remember(habitWithLogs.logs) {
+        if (!habit.isQuitHabit) emptyMap()
+        else habitWithLogs.logs.associate { it.epochDay to StreakCalculator.quitCleanStatusForDay(habit, it) }
     }
     val stats = remember(habit, habitWithLogs.logs, today, weekStartDay, globalVacationEnabled, globalVacationSinceEpochDay, exceptions) {
         StreakCalculator.computeStats(
@@ -389,7 +394,71 @@ fun HabitDetailSheet(
             }
 
             // Quick Today Action
-            if (habit.trackingType == TrackingType.BINARY) {
+            if (habit.isQuitHabit && habit.trackingType == TrackingType.BINARY) {
+                val todayStatus = StreakCalculator.quitCleanStatusForDay(habit, todayLog)
+                val isCleanToday = todayStatus == com.example.data.local.QuitCleanStatus.CLEAN
+                val isPartialToday = todayStatus == com.example.data.local.QuitCleanStatus.PARTIAL
+                val isSlipToday = todayStatus == com.example.data.local.QuitCleanStatus.SLIP
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            view.performHapticFeedback(
+                                if (isCleanToday) HapticFeedbackConstants.CLOCK_TICK
+                                else HapticFeedbackConstants.CONFIRM
+                            )
+                            onToggleBinaryToday(habit.id)
+                        },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = when {
+                                isCleanToday -> accent
+                                isPartialToday -> accent.copy(alpha = 0.7f)
+                                else -> MaterialTheme.colorScheme.primary
+                            }
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .testTag("detail_sheet_toggle_today")
+                    ) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            when {
+                                isCleanToday -> "Clean Today"
+                                isPartialToday -> "Partially Clean"
+                                isSlipToday -> "Restore Clean"
+                                else -> "Mark Clean Today"
+                            }
+                        )
+                    }
+                    Surface(
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            editingEpochDay = today.toEpochDay()
+                        },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .height(50.dp)
+                            .testTag("detail_sheet_quit_options")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        ) {
+                            Text(
+                                text = "Partial / Slip",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            } else if (habit.trackingType == TrackingType.BINARY) {
                 Button(
                     onClick = {
                         view.performHapticFeedback(
@@ -588,6 +657,7 @@ fun HabitDetailSheet(
                                 countsByEpochDay = countsMap,
                                 revivedEpochDays = revivedDays,
                                 notesEpochDays = notesDays,
+                                cleanStatusByEpochDay = cleanStatusMap,
                                 selectedEpochDay = inspectedEpochDay,
                                 today = today,
                                 weekStartDay = weekStartDay,
@@ -607,7 +677,7 @@ fun HabitDetailSheet(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "Last 52 Weeks",
+                                        text = if (habit.isQuitHabit) "365-Day Clean Grid" else "Last 52 Weeks",
                                         style = MaterialTheme.typography.titleSmall,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
@@ -623,6 +693,7 @@ fun HabitDetailSheet(
                                     countsByEpochDay = countsMap,
                                     revivedEpochDays = revivedDays,
                                     notesEpochDays = notesDays,
+                                    cleanStatusByEpochDay = cleanStatusMap,
                                     weekCount = 52,
                                     tileSize = 12.5.dp,
                                     tileSpacing = 3.dp,
@@ -692,7 +763,8 @@ fun HabitDetailSheet(
                                             exceptionLabel = com.example.domain.ExceptionResolver
                                                 .activeExceptionForHabit(habit.id, epoch, exceptions)
                                                 ?.displayLabel(),
-                                            decimalValue = logsByDay[epoch]?.effectiveCount()
+                                            decimalValue = logsByDay[epoch]?.effectiveCount(),
+                                            cleanStatus = StreakCalculator.quitCleanStatusForDay(habit, logsByDay[epoch])
                                         ),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurface,
@@ -780,6 +852,7 @@ fun HabitDetailSheet(
             initialCount = logEntry?.count ?: 0,
             initialDecimalValue = logEntry?.effectiveCount(),
             initialNote = logEntry?.cleanNote(),
+            initialCleanStatus = StreakCalculator.quitCleanStatusForDay(habit, logEntry),
             onDismiss = { editingEpochDay = null },
             onSaveCount = { newCount -> onSaveDayCount(habit.id, editDay, newCount) },
             onSaveDecimalValue = onSaveDayCountDecimal?.let { cb ->
@@ -787,6 +860,9 @@ fun HabitDetailSheet(
             },
             onSaveNote = onSaveDayNote?.let { cb ->
                 { note -> cb(habit.id, editDay, note) }
+            },
+            onSaveQuitCleanStatus = onSaveQuitCleanStatus?.let { cb ->
+                { status, note -> cb(habit.id, editDay, status, note) }
             }
         )
     }

@@ -35,7 +35,8 @@ fun FilterChipRow(
     activeCount: Int,
     archivedCount: Int,
     onSelectFilter: (HabitFilter) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    quitCount: Int = 0
 ) {
     val highContrast = LocalHighContrast.current
     val view = LocalView.current
@@ -50,9 +51,13 @@ fun FilterChipRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         HabitFilter.entries.forEach { filter ->
+            if (filter == HabitFilter.QUIT && quitCount == 0 && selectedFilter != HabitFilter.QUIT) {
+                return@forEach
+            }
             val count = when (filter) {
                 HabitFilter.ALL -> allCount
                 HabitFilter.ACTIVE -> activeCount
+                HabitFilter.QUIT -> quitCount
                 HabitFilter.ARCHIVED -> archivedCount
             }
             val selected = selectedFilter == filter

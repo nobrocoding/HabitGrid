@@ -254,6 +254,9 @@ interface HabitDao {
     @Query("SELECT * FROM tasks WHERE externalTaskId = :externalId LIMIT 1")
     suspend fun getTaskByExternalId(externalId: String): TaskEntity?
 
+    @Query("SELECT * FROM tasks WHERE repeatSeriesId = :seriesId AND isDeleted = 0 AND isCompleted = 0 ORDER BY id DESC")
+    suspend fun getUncompletedTasksInSeries(seriesId: Long): List<TaskEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTask(task: TaskEntity): Long
 
@@ -268,6 +271,9 @@ interface HabitDao {
 
     @Query("DELETE FROM tasks WHERE id = :id")
     suspend fun deleteTaskById(id: Long)
+
+    @Query("DELETE FROM tasks WHERE repeatSeriesId = :seriesId AND id != :excludeTaskId AND isCompleted = 0 AND repeatOccurrenceCount = :targetOccurrenceCount")
+    suspend fun deleteSpawnedSeriesTasks(seriesId: Long, excludeTaskId: Long, targetOccurrenceCount: Int): Int
 
     @Query("DELETE FROM tasks")
     suspend fun deleteAllTasks()

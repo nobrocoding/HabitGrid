@@ -4,6 +4,8 @@ import com.example.data.local.HabitEntity
 import com.example.data.local.HabitExceptionEntity
 import com.example.data.local.HabitLogEntity
 import com.example.data.local.HabitPolarity
+import com.example.data.local.HabitWithLogs
+import com.example.data.local.QuitCleanStatus
 import com.example.data.local.ScheduleType
 import com.example.data.local.TrackingType
 import java.time.DayOfWeek
@@ -42,6 +44,19 @@ enum class HeatmapTileState {
     FUTURE
 }
 
+data class CleanDays365Summary(
+    val cleanDaysCount: Int,
+    val fullyCleanDaysCount: Int,
+    val partialDaysCount: Int,
+    val slipDaysCount: Int,
+    val longestCleanStreak: Int,
+    val currentCleanStreak: Int,
+    val cleanRatePercent: Int,
+    val levelByEpochDay: Map<Long, Int>,
+    val trackedDaysCount: Int,
+    val totalDaysWindow: Int = 365
+)
+
 object StreakCalculator {
     const val MILESTONE_INTERVAL_DAYS = 30
     const val MAX_REVIVE_GAP_DAYS = 7
@@ -69,14 +84,40 @@ object StreakCalculator {
         }
     }
 
-    fun isSlipDay(habit: HabitEntity, log: HabitLogEntity?): Boolean {
-        if (!habit.isQuitHabit || log == null || log.isRevived) return false
+    /**
+     * Resolves a Quit habit's 3-level daily status:
+     * - [QuitCleanStatus.CLEAN] (3): Fully clean (explicit, revived, or within daily limit)
+     * - [QuitCleanStatus.PARTIAL] (2): Partially clean (explicit, or up to 150% of daily limit)
+     * - [QuitCleanStatus.SLIP] (1): Slip / relapsed (explicit, binary count >= 1, or > 150% of daily limit)
+     * - [QuitCleanStatus.UNLOGGED] (0): No log recorded for the day
+     */
+    fun quitCleanStatusForDay(habit: HabitEntity, log: HabitLogEntity?): Int {
+        if (!habit.isQuitHabit || log == null) return QuitCleanStatus.UNLOGGED
+        if (log.isRevived) return QuitCleanStatus.CLEAN
+        if (log.cleanStatus in QuitCleanStatus.SLIP..QuitCleanStatus.CLEAN) {
+            return log.cleanStatus
+        }
         val value = log.effectiveCount()
         return if (habit.trackingType == TrackingType.BINARY) {
-            value >= 0.9999
+            if (value >= 0.9999) QuitCleanStatus.SLIP else QuitCleanStatus.UNLOGGED
         } else {
-            value > effectiveTargetDecimal(habit) + 0.0001
+            val limit = effectiveTargetDecimal(habit)
+            when {
+                value <= limit + 0.0001 -> QuitCleanStatus.CLEAN
+                value <= limit * 1.5 + 0.0001 -> QuitCleanStatus.PARTIAL
+                else -> QuitCleanStatus.SLIP
+            }
         }
+    }
+
+    fun isSlipDay(habit: HabitEntity, log: HabitLogEntity?): Boolean {
+        if (!habit.isQuitHabit || log == null || log.isRevived) return false
+        return quitCleanStatusForDay(habit, log) == QuitCleanStatus.SLIP
+    }
+
+    fun isPartialCleanDay(habit: HabitEntity, log: HabitLogEntity?): Boolean {
+        if (!habit.isQuitHabit || log == null || log.isRevived) return false
+        return quitCleanStatusForDay(habit, log) == QuitCleanStatus.PARTIAL
     }
 
     fun isSatisfied(habit: HabitEntity, log: HabitLogEntity?): Boolean {
@@ -135,6 +176,18 @@ object StreakCalculator {
      * For QUIT habits: clean days render positively (4 for zero slips/0 used, 2..3 near limit),
      * while slips are distinguished via [tileStateForDate] == [HeatmapTileState.SLIP].
      */
+    fun intensityLevel(habit: HabitEntity, log: HabitLogEntity?): Int {
+        if (habit.isQuitHabit) {
+            return when (quitCleanStatusForDay(habit, log)) {
+                QuitCleanStatus.CLEAN -> 4
+                QuitCleanStatus.PARTIAL -> 2
+                QuitCleanStatus.SLIP -> 0
+                else -> 0
+            }
+        }
+        return intensityLevel(habit, log?.effectiveCount() ?: 0.0)
+    }
+
     fun intensityLevel(habit: HabitEntity, count: Int): Int =
         intensityLevel(habit, count.toDouble())
 
@@ -146,8 +199,8 @@ object StreakCalculator {
             val limit = effectiveTargetDecimal(habit)
             return when {
                 value <= 0.0 -> 4
-                value <= limit / 2.0 + 0.0001 -> 3
-                value <= limit + 0.0001 -> 2
+                value <= limit + 0.0001 -> 4
+                value <= limit * 1.5 + 0.0001 -> 2
                 else -> 0
             }
         }
@@ -552,20 +605,85 @@ object StreakCalculator {
         globalVacationSinceEpochDay: Long? = null,
         exceptions: List<HabitExceptionEntity> = emptyList()
     ): Int {
-        val todayEpoch = today.toEpochDay()
-        var possible = 0
-        var completed = 0
-        for (offset in 0 until 30) {
-            val epoch = todayEpoch - offset
-            val date = LocalDate.ofEpochDay(epoch)
-            if (habit.isQuitHabit && epoch < habit.createdAtEpochDay) continue
-            if (isProtectedDay(habit, date, globalVacationEnabled, globalVacationSinceEpochDay, exceptions)) continue
-            if (!habit.isScheduledOnDate(date)) continue
-            possible++
-            if (isSatisfiedOnDate(habit, date, logsByDay[epoch], today)) completed++
+        val startDate = today.minusDays(29)
+        return when (habit.scheduleType) {
+            ScheduleType.TIMES_PER_WEEK -> {
+                val target = habit.scheduleTargetCount.coerceIn(1, 6)
+                var possible = 0
+                var completed = 0
+                var cursor = startDate
+                while (!cursor.isAfter(today)) {
+                    val weekAnchor = cursor.with(TemporalAdjusters.previousOrSame(weekStartDay))
+                    val weekEnd = minOf(today, weekAnchor.plusDays(6))
+                    var eligibleDays = 0
+                    var satisfiedDays = 0
+                    var d = cursor
+                    while (!d.isAfter(weekEnd)) {
+                        val epoch = d.toEpochDay()
+                        val log = logsByDay[epoch]
+                        val beforeCreate = epoch < habit.createdAtEpochDay && (habit.isQuitHabit || log == null)
+                        if (!beforeCreate && !isProtectedDay(habit, d, globalVacationEnabled, globalVacationSinceEpochDay, exceptions)) {
+                            eligibleDays++
+                            if (isSatisfiedOnDate(habit, d, log, today)) satisfiedDays++
+                        }
+                        d = d.plusDays(1)
+                    }
+                    if (eligibleDays > 0) {
+                        val weekQuota = minOf(target, eligibleDays)
+                        possible += weekQuota
+                        completed += minOf(weekQuota, satisfiedDays)
+                    }
+                    cursor = weekEnd.plusDays(1)
+                }
+                if (possible == 0) 0 else ((completed.toFloat() / possible.toFloat()) * 100f).roundToInt().coerceIn(0, 100)
+            }
+            ScheduleType.TIMES_PER_MONTH -> {
+                val target = habit.scheduleTargetCount.coerceIn(1, 28)
+                var possible = 0
+                var completed = 0
+                var cursor = startDate
+                while (!cursor.isAfter(today)) {
+                    val ym = YearMonth.from(cursor)
+                    val monthEnd = minOf(today, ym.atEndOfMonth())
+                    var eligibleDays = 0
+                    var satisfiedDays = 0
+                    var d = cursor
+                    while (!d.isAfter(monthEnd)) {
+                        val epoch = d.toEpochDay()
+                        val log = logsByDay[epoch]
+                        val beforeCreate = epoch < habit.createdAtEpochDay && (habit.isQuitHabit || log == null)
+                        if (!beforeCreate && !isProtectedDay(habit, d, globalVacationEnabled, globalVacationSinceEpochDay, exceptions)) {
+                            eligibleDays++
+                            if (isSatisfiedOnDate(habit, d, log, today)) satisfiedDays++
+                        }
+                        d = d.plusDays(1)
+                    }
+                    if (eligibleDays > 0) {
+                        val monthQuota = minOf(target, eligibleDays)
+                        possible += monthQuota
+                        completed += minOf(monthQuota, satisfiedDays)
+                    }
+                    cursor = monthEnd.plusDays(1)
+                }
+                if (possible == 0) 0 else ((completed.toFloat() / possible.toFloat()) * 100f).roundToInt().coerceIn(0, 100)
+            }
+            else -> {
+                val todayEpoch = today.toEpochDay()
+                var possible = 0
+                var completed = 0
+                for (offset in 0 until 30) {
+                    val epoch = todayEpoch - offset
+                    val date = LocalDate.ofEpochDay(epoch)
+                    if (epoch < habit.createdAtEpochDay && (habit.isQuitHabit || logsByDay[epoch] == null)) continue
+                    if (isProtectedDay(habit, date, globalVacationEnabled, globalVacationSinceEpochDay, exceptions)) continue
+                    if (!habit.isScheduledOnDate(date)) continue
+                    possible++
+                    if (isSatisfiedOnDate(habit, date, logsByDay[epoch], today)) completed++
+                }
+                if (possible == 0) 0
+                else ((completed.toFloat() / possible.toFloat()) * 100f).roundToInt().coerceIn(0, 100)
+            }
         }
-        if (possible == 0) return 0
-        return ((completed.toFloat() / possible.toFloat()) * 100f).roundToInt().coerceIn(0, 100)
     }
 
     fun computeStats(
@@ -702,6 +820,161 @@ object StreakCalculator {
         return ExpiredStreakInfo(
             previousStreak = previousStreak,
             missedEpochDays = missed.sorted()
+        )
+    }
+
+    /**
+     * Computes a 365-day "Clean Days" summary for one or more Quit habits.
+     * Hidden (Private Vault) habits are strictly excluded unless explicitly passed in [includeHidden].
+     *
+     * Daily blended level encoding in [CleanDays365Summary.levelByEpochDay]:
+     * - `0` = Unlogged / before creation / future
+     * - `1` = Slip day (any active Quit habit slipped)
+     * - `2` = Partially clean (at least one partial, no slips)
+     * - `3` = Clean (mix of clean and unlogged across multiple Quit habits)
+     * - `4` = Fully clean (all tracked active Quit habits logged clean)
+     */
+    fun computeCleanDays365Summary(
+        quitHabitsWithLogs: List<HabitWithLogs>,
+        today: LocalDate = LocalDate.now(),
+        globalVacationEnabled: Boolean = false,
+        globalVacationSinceEpochDay: Long? = null,
+        exceptions: List<HabitExceptionEntity> = emptyList(),
+        includeHidden: Boolean = false,
+        daysWindow: Int = 365
+    ): CleanDays365Summary {
+        val visible = quitHabitsWithLogs.filter {
+            it.habit.isQuitHabit && !it.habit.isArchived && (includeHidden || !it.habit.isHidden)
+        }
+        if (visible.isEmpty()) {
+            return CleanDays365Summary(
+                cleanDaysCount = 0,
+                fullyCleanDaysCount = 0,
+                partialDaysCount = 0,
+                slipDaysCount = 0,
+                longestCleanStreak = 0,
+                currentCleanStreak = 0,
+                cleanRatePercent = 0,
+                levelByEpochDay = emptyMap(),
+                trackedDaysCount = 0,
+                totalDaysWindow = daysWindow
+            )
+        }
+        val logsMaps = visible.map { it.habit to logEntitiesByEpochDay(it.logs) }
+        val startEpoch = today.toEpochDay() - (daysWindow - 1)
+        val endEpoch = today.toEpochDay()
+
+        val levelMap = HashMap<Long, Int>(daysWindow)
+        var fullyCleanDays = 0
+        var partialDays = 0
+        var slipDays = 0
+        var trackedDays = 0
+        var longestStreak = 0
+        var runningStreak = 0
+
+        for (epoch in startEpoch..endEpoch) {
+            val date = LocalDate.ofEpochDay(epoch)
+            var eligibleCount = 0
+            var cleanCount = 0
+            var partialCount = 0
+            var slipCount = 0
+            var anyExplicitLog = false
+
+            for ((habit, logsByDay) in logsMaps) {
+                val log = logsByDay[epoch]
+                val beforeCreate = epoch < habit.createdAtEpochDay && log == null
+                if (beforeCreate) continue
+                if (isProtectedDay(habit, date, globalVacationEnabled, globalVacationSinceEpochDay, exceptions)) {
+                    if (log == null) continue
+                }
+                if (!habit.isScheduledOnDate(date) && log == null) continue
+
+                eligibleCount++
+                val status = quitCleanStatusForDay(habit, log)
+                when (status) {
+                    QuitCleanStatus.SLIP -> {
+                        slipCount++
+                        anyExplicitLog = true
+                    }
+                    QuitCleanStatus.PARTIAL -> {
+                        partialCount++
+                        anyExplicitLog = true
+                    }
+                    QuitCleanStatus.CLEAN -> {
+                        cleanCount++
+                        anyExplicitLog = true
+                    }
+                    else -> {
+                        // Unlogged day for a quit habit counts neutrally in the 365-day visual grid
+                    }
+                }
+            }
+
+            val dayLevel = when {
+                slipCount > 0 -> 1
+                partialCount > 0 -> 2
+                eligibleCount > 0 && cleanCount == eligibleCount -> 4
+                cleanCount > 0 -> 3
+                else -> 0
+            }
+            if (dayLevel != 0) {
+                levelMap[epoch] = dayLevel
+            }
+
+            if (anyExplicitLog) {
+                trackedDays++
+                when (dayLevel) {
+                    1 -> {
+                        slipDays++
+                        runningStreak = 0
+                    }
+                    2 -> {
+                        partialDays++
+                        runningStreak++
+                        if (runningStreak > longestStreak) longestStreak = runningStreak
+                    }
+                    3, 4 -> {
+                        fullyCleanDays++
+                        runningStreak++
+                        if (runningStreak > longestStreak) longestStreak = runningStreak
+                    }
+                }
+            } else {
+                runningStreak = 0
+            }
+        }
+
+        // Current clean streak counting backwards from today (skip today if unlogged)
+        var currentStreak = 0
+        for (epoch in endEpoch downTo startEpoch) {
+            val lvl = levelMap[epoch] ?: 0
+            when (lvl) {
+                4, 3, 2 -> currentStreak++
+                1 -> break
+                else -> {
+                    if (epoch == endEpoch) continue else break
+                }
+            }
+        }
+
+        val cleanTotal = fullyCleanDays + partialDays
+        val rate = if (trackedDays > 0) {
+            ((cleanTotal.toDouble() / trackedDays.toDouble()) * 100.0).roundToInt().coerceIn(0, 100)
+        } else {
+            0
+        }
+
+        return CleanDays365Summary(
+            cleanDaysCount = cleanTotal,
+            fullyCleanDaysCount = fullyCleanDays,
+            partialDaysCount = partialDays,
+            slipDaysCount = slipDays,
+            longestCleanStreak = longestStreak,
+            currentCleanStreak = currentStreak,
+            cleanRatePercent = rate,
+            levelByEpochDay = levelMap,
+            trackedDaysCount = trackedDays,
+            totalDaysWindow = daysWindow
         )
     }
 }

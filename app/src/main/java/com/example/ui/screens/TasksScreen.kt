@@ -4,16 +4,23 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +53,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.DropdownMenu
@@ -109,13 +117,18 @@ import com.example.ui.components.FloatingLiquidGlassHeader
 import com.example.ui.components.LiquidGlassBackdrop
 import com.example.ui.components.LiquidGlassCoinPill
 import com.example.ui.components.LiquidGlassIconButton
+import com.example.ui.components.SlidingSegmentedTrack
 import com.example.ui.components.StatusBarProgressiveBlurScrim
 import com.example.ui.components.TaskHaptics
 import com.example.ui.components.bindToScroll
 import com.example.ui.components.liquidGlassSource
 import com.example.ui.theme.LocalHighContrast
 import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.MotionTokens
+import com.example.ui.theme.pressBounce
+import kotlinx.coroutines.delay
 import kotlin.math.min
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.TextStyle
 import java.util.Locale
@@ -143,7 +156,8 @@ fun TasksScreen(
     onToggleTaskCompleted: (Long) -> Unit,
     onEditTask: (TaskEntity) -> Unit,
     onQuickAddTaskForDate: (epochDay: Long?) -> Unit,
-    hapticsEnabled: Boolean = true
+    hapticsEnabled: Boolean = true,
+    weekStartDay: DayOfWeek = DayOfWeek.MONDAY
 ) {
     var subTab by remember { mutableStateOf(TasksSubTab.TIMELINE) }
     var filterMode by remember { mutableStateOf(TaskTimelineFilter.ALL) }
@@ -255,21 +269,29 @@ fun TasksScreen(
                                     border = if (highContrast) BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline) else null,
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(4.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                    SlidingSegmentedTrack(
+                                        selectedIndex = if (subTab == TasksSubTab.TIMELINE) 0 else 1,
+                                        itemCount = 2,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                        height = 40.dp,
+                                        spacing = 0.dp,
+                                        modifier = Modifier.padding(4.dp)
                                     ) {
                                         // Timeline tab with inline dropdown filter
                                         Box(modifier = Modifier.weight(1f)) {
                                             val isSelected = subTab == TasksSubTab.TIMELINE
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                            val timelineInteraction = remember { MutableInteractionSource() }
+                                            Box(
+                                                contentAlignment = Alignment.Center,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .height(40.dp)
+                                                    .pressBounce(timelineInteraction, pressedScale = 0.96f)
                                                     .clip(CircleShape)
-                                                    .clickable {
+                                                    .clickable(
+                                                        interactionSource = timelineInteraction,
+                                                        indication = androidx.compose.material3.ripple(bounded = true)
+                                                    ) {
                                                         if (isSelected) showFilterDropdown = true
                                                         else subTab = TasksSubTab.TIMELINE
                                                     }
@@ -339,23 +361,25 @@ fun TasksScreen(
 
                                         // All Tasks tab
                                         val allSelected = subTab == TasksSubTab.ALL_TASKS
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = if (allSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                        val allInteraction = remember { MutableInteractionSource() }
+                                        Box(
+                                            contentAlignment = Alignment.Center,
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .height(40.dp)
+                                                .pressBounce(allInteraction, pressedScale = 0.96f)
                                                 .clip(CircleShape)
-                                                .clickable { subTab = TasksSubTab.ALL_TASKS }
+                                                .clickable(
+                                                    interactionSource = allInteraction,
+                                                    indication = androidx.compose.material3.ripple(bounded = true)
+                                                ) { subTab = TasksSubTab.ALL_TASKS }
                                                 .testTag("tasks_subtab_all")
                                         ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Text(
-                                                    text = "All Tasks",
-                                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                                    color = if (allSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
+                                            Text(
+                                                text = "All Tasks",
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                color = if (allSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
                                         }
                                     }
                                 }
@@ -379,7 +403,11 @@ fun TasksScreen(
                                 }
                             }
 
-                            AnimatedVisibility(visible = searchVisible) {
+                            AnimatedVisibility(
+                                visible = searchVisible,
+                                enter = expandVertically(MotionTokens.spatialIntSize) + fadeIn(MotionTokens.snappyFloat),
+                                exit = shrinkVertically(MotionTokens.spatialIntSize) + fadeOut(MotionTokens.snappyFloat)
+                            ) {
                                 OutlinedTextField(
                                     value = searchQuery,
                                     onValueChange = { searchQuery = it },
@@ -407,7 +435,8 @@ fun TasksScreen(
                                     onEditTask = onEditTask,
                                     onQuickAdd = { onQuickAddTaskForDate(epoch) },
                                     hapticsEnabled = hapticsEnabled,
-                                    animProgressCache = animProgressCache
+                                    animProgressCache = animProgressCache,
+                                    weekStartDay = weekStartDay
                                 )
                             }
                         } else {
@@ -431,7 +460,12 @@ fun TasksScreen(
                                         onClick = { onEditTask(task) },
                                         hapticsEnabled = hapticsEnabled,
                                         animProgressCache = animProgressCache,
-                                        modifier = Modifier.animateItem()
+                                        weekStartDay = weekStartDay,
+                                        modifier = Modifier.animateItem(
+                                            fadeInSpec = MotionTokens.snappyFloat,
+                                            fadeOutSpec = MotionTokens.snappyFloat,
+                                            placementSpec = MotionTokens.spatialIntOffset
+                                        )
                                     )
                                 }
                             }
@@ -446,7 +480,12 @@ fun TasksScreen(
                                         onClick = { onEditTask(task) },
                                         hapticsEnabled = hapticsEnabled,
                                         animProgressCache = animProgressCache,
-                                        modifier = Modifier.animateItem()
+                                        weekStartDay = weekStartDay,
+                                        modifier = Modifier.animateItem(
+                                            fadeInSpec = MotionTokens.snappyFloat,
+                                            fadeOutSpec = MotionTokens.snappyFloat,
+                                            placementSpec = MotionTokens.spatialIntOffset
+                                        )
                                     )
                                 }
                             }
@@ -461,7 +500,12 @@ fun TasksScreen(
                                         onClick = { onEditTask(task) },
                                         hapticsEnabled = hapticsEnabled,
                                         animProgressCache = animProgressCache,
-                                        modifier = Modifier.animateItem()
+                                        weekStartDay = weekStartDay,
+                                        modifier = Modifier.animateItem(
+                                            fadeInSpec = MotionTokens.snappyFloat,
+                                            fadeOutSpec = MotionTokens.snappyFloat,
+                                            placementSpec = MotionTokens.spatialIntOffset
+                                        )
                                     )
                                 }
                             }
@@ -567,7 +611,8 @@ private fun TaskTimelineSectionRow(
     onEditTask: (TaskEntity) -> Unit,
     onQuickAdd: () -> Unit,
     hapticsEnabled: Boolean,
-    animProgressCache: MutableMap<Long, Float>
+    animProgressCache: MutableMap<Long, Float>,
+    weekStartDay: DayOfWeek = DayOfWeek.MONDAY
 ) {
     val scheme = MaterialTheme.colorScheme
     val railColor = scheme.outlineVariant.copy(alpha = 0.7f)
@@ -633,7 +678,12 @@ private fun TaskTimelineSectionRow(
 
             Spacer(modifier = Modifier.width(6.dp))
 
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .animateContentSize(animationSpec = MotionTokens.spatialIntSize),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 // Header row: Date + TODAY/OVERDUE badge + done/total + inline +
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -709,7 +759,8 @@ private fun TaskTimelineSectionRow(
                                 onToggle = onToggleTask,
                                 onClick = { onEditTask(task) },
                                 hapticsEnabled = hapticsEnabled,
-                                animProgressCache = animProgressCache
+                                animProgressCache = animProgressCache,
+                                weekStartDay = weekStartDay
                             )
                         }
                     }
@@ -725,7 +776,8 @@ private fun TaskTimelineSectionRow(
                             onToggle = onToggleTask,
                             onClick = { onEditTask(task) },
                             hapticsEnabled = hapticsEnabled,
-                            animProgressCache = animProgressCache
+                            animProgressCache = animProgressCache,
+                            weekStartDay = weekStartDay
                         )
                     }
                 }
@@ -762,6 +814,7 @@ private fun TaskRowCard(
     onClick: () -> Unit,
     hapticsEnabled: Boolean,
     animProgressCache: MutableMap<Long, Float>,
+    weekStartDay: DayOfWeek = DayOfWeek.MONDAY,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -818,7 +871,7 @@ private fun TaskRowCard(
     )
     val checkFillColor by animateColorAsState(
         targetValue = if (task.isCompleted) checkAccent else Color.Transparent,
-        animationSpec = spring(stiffness = 460f, dampingRatio = 0.76f),
+        animationSpec = MotionTokens.snappyColor,
         label = "task_check_fill_${task.id}"
     )
     val checkBorderColor by animateColorAsState(
@@ -828,17 +881,34 @@ private fun TaskRowCard(
             task.isPriority -> scheme.error
             else -> scheme.outline
         },
-        animationSpec = spring(stiffness = 460f, dampingRatio = 0.76f),
+        animationSpec = MotionTokens.snappyColor,
         label = "task_check_border_${task.id}"
     )
+    var togglePop by remember(task.id) { mutableStateOf(false) }
+    LaunchedEffect(togglePop) {
+        if (togglePop) {
+            delay(130)
+            togglePop = false
+        }
+    }
     val circleScale by animateFloatAsState(
-        targetValue = if (task.isCompleted) 1f else 0.94f,
-        animationSpec = spring(stiffness = 520f, dampingRatio = 0.58f),
+        targetValue = when {
+            togglePop -> 1.12f
+            task.isCompleted -> 1f
+            else -> 0.94f
+        },
+        animationSpec = MotionTokens.bouncyFloat,
         label = "task_circle_scale_${task.id}"
     )
+    val circleCorner by animateDpAsState(
+        targetValue = if (togglePop) 6.dp else 11.dp,
+        animationSpec = MotionTokens.bouncyDp,
+        label = "task_circle_corner_${task.id}"
+    )
+    val circleShape = RoundedCornerShape(circleCorner)
     val checkMarkProgress by animateFloatAsState(
         targetValue = if (task.isCompleted) 1f else 0f,
-        animationSpec = spring(stiffness = 420f, dampingRatio = 0.72f),
+        animationSpec = MotionTokens.bouncyFloat,
         label = "task_check_mark_${task.id}"
     )
     val targetCardBg = when {
@@ -896,14 +966,20 @@ private fun TaskRowCard(
                         .background(customColor.copy(alpha = metaAlpha))
                 )
             }
+            val toggleInteraction = remember(task.id) { MutableInteractionSource() }
             Box(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .size(48.dp)
+                    .pressBounce(toggleInteraction, pressedScale = 0.92f)
                     .clip(CircleShape)
-                    .clickable {
+                    .clickable(
+                        interactionSource = toggleInteraction,
+                        indication = androidx.compose.material3.ripple(bounded = true)
+                    ) {
                         // Snapshot current progress before state changes so moved Timeline rows animate seamlessly.
                         animProgressCache[task.id] = completionProgressAnim.value
+                        togglePop = true
                         if (task.isCompleted) {
                             TaskHaptics.playTaskUndoPulse(context, view, hapticsEnabled)
                         } else {
@@ -923,12 +999,12 @@ private fun TaskRowCard(
                             scaleX = circleScale
                             scaleY = circleScale
                         }
-                        .clip(CircleShape)
+                        .clip(circleShape)
                         .background(checkFillColor)
                         .border(
                             width = if (highContrast) 2.5.dp else 2.dp,
                             color = checkBorderColor,
-                            shape = CircleShape
+                            shape = circleShape
                         ),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1014,6 +1090,9 @@ private fun TaskRowCard(
                     }
                 )
                 val noteLinks = remember(task.notes) { TaskNoteLinks.parseNoteLinks(task.notes) }
+                val repeatBadge = remember(task.repeatType, task.repeatInterval, task.repeatDaysMask, weekStartDay) {
+                    task.repeatBadgeLabel(weekStartDay)
+                }
                 val metaParts = buildList {
                     if (showDateBadge) {
                         task.dueLocalDate()?.let { due ->
@@ -1022,20 +1101,47 @@ private fun TaskRowCard(
                     }
                     task.formattedDueTime()?.let { add(it) }
                 }
-                if (metaParts.isNotEmpty() || task.notes.isNotBlank()) {
+                if (metaParts.isNotEmpty() || repeatBadge != null || task.notes.isNotBlank()) {
                     val noteMetaText = if (noteLinks.isEmpty()) {
                         (metaParts + listOfNotNull(task.notes.takeIf { it.isNotBlank() })).joinToString(" · ")
                     } else {
                         metaParts.joinToString(" · ")
                     }
-                    if (noteMetaText.isNotEmpty()) {
-                        Text(
-                            text = noteMetaText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (showDateBadge && task.dueEpochDay != null && task.dueEpochDay < today.toEpochDay() && !task.isCompleted) scheme.error else scheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    if (noteMetaText.isNotEmpty() || repeatBadge != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (noteMetaText.isNotEmpty()) {
+                                Text(
+                                    text = noteMetaText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (showDateBadge && task.dueEpochDay != null && task.dueEpochDay < today.toEpochDay() && !task.isCompleted) scheme.error else scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                            }
+                            if (repeatBadge != null) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Repeat,
+                                        contentDescription = null,
+                                        tint = (customColor ?: scheme.primary).copy(alpha = metaAlpha),
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = repeatBadge,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = (customColor ?: scheme.primary).copy(alpha = metaAlpha),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                     }
                     if (noteLinks.isNotEmpty()) {
                         val annotated = remember(task.notes, noteLinks, scheme.primary, scheme.onSurfaceVariant) {

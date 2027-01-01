@@ -2,10 +2,27 @@ package com.example.data.local
 
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import kotlinx.serialization.Serializable
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+@Serializable
+enum class TaskRepeatType(val label: String, val shortLabel: String) {
+    NONE("Does not repeat", ""),
+    DAILY("Daily", "Daily"),
+    WEEKDAYS("Weekdays (Mon–Fri)", "Weekdays"),
+    WEEKLY("Weekly", "Weekly"),
+    MONTHLY("Monthly", "Monthly"),
+    EVERY_N_DAYS("Every N Days", "Interval");
+
+    companion object {
+        fun fromName(name: String?): TaskRepeatType =
+            entries.firstOrNull { it.name.equals(name?.trim(), ignoreCase = true) } ?: NONE
+    }
+}
 
 private val taskTimeFormatter = DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault())
 
@@ -48,9 +65,63 @@ data class TaskEntity(
     /** Per-item reminder override: DEFAULT, NOTIFICATION, ALARM, or MUTED. */
     val reminderStyleOverride: String = "DEFAULT",
     /** Optional per-task accent color (ARGB). Null uses active theme default. */
-    val colorArgb: Long? = null
+    val colorArgb: Long? = null,
+    /** Repeat rule: NONE, DAILY, WEEKDAYS, WEEKLY, MONTHLY, or EVERY_N_DAYS. */
+    val repeatType: String = TaskRepeatType.NONE.name,
+    /** Step size for EVERY_N_DAYS (range 2..90) or default 1. */
+    val repeatInterval: Int = 1,
+    /** 7-bit mask (bit 0 = MONDAY .. bit 6 = SUNDAY) for WEEKLY multi-day repeat rules. */
+    val repeatDaysMask: Int = 0,
+    /** Optional inclusive end date (epoch day); null = repeat forever. */
+    val repeatEndEpochDay: Long? = null,
+    /** Optional maximum number of occurrences in the series; null = unlimited. */
+    val repeatMaxOccurrences: Int? = null,
+    /** Zero-based occurrence index / count completed in this repeating series. */
+    val repeatOccurrenceCount: Int = 0,
+    /** Links occurrences generated in the same repeating task series for safe undo. */
+    val repeatSeriesId: Long? = null
 ) {
     fun dueLocalDate(): LocalDate? = dueEpochDay?.let { LocalDate.ofEpochDay(it) }
 
     fun formattedDueTime(): String? = dueMinutes?.let { formatTaskMinutes(it) }
+
+    fun parsedRepeatType(): TaskRepeatType = TaskRepeatType.fromName(repeatType)
+
+    val isRepeating: Boolean
+        get() = parsedRepeatType() != TaskRepeatType.NONE
+
+    fun repeatBadgeLabel(weekStartDay: DayOfWeek = DayOfWeek.MONDAY): String? {
+        return when (parsedRepeatType()) {
+            TaskRepeatType.NONE -> null
+            TaskRepeatType.DAILY -> "Daily"
+            TaskRepeatType.WEEKDAYS -> "Weekdays"
+            TaskRepeatType.MONTHLY -> "Monthly"
+            TaskRepeatType.EVERY_N_DAYS -> "Every ${repeatInterval.coerceIn(2, 90)}d"
+            TaskRepeatType.WEEKLY -> {
+                val masked = repeatDaysMask and HabitEntity.ALL_DAYS_MASK
+                when {
+                    masked == 0 -> "Weekly"
+                    masked == HabitEntity.ALL_DAYS_MASK -> "Daily"
+                    masked == HabitEntity.WEEKDAYS_MASK -> "Weekdays"
+                    masked == HabitEntity.WEEKENDS_MASK -> "Weekends"
+                    else -> {
+                        val ordered = List(7) { offset -> weekStartDay.plus(offset.toLong()) }
+                        val selected = ordered.filter { HabitEntity.isDaySelected(masked, it) }
+                        if (selected.isEmpty()) "Weekly"
+                        else selected.joinToString("·") { dow ->
+                            when (dow) {
+                                DayOfWeek.MONDAY -> "M"
+                                DayOfWeek.TUESDAY -> "T"
+                                DayOfWeek.WEDNESDAY -> "W"
+                                DayOfWeek.THURSDAY -> "Th"
+                                DayOfWeek.FRIDAY -> "F"
+                                DayOfWeek.SATURDAY -> "Sa"
+                                DayOfWeek.SUNDAY -> "Su"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

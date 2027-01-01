@@ -107,7 +107,9 @@ data class HabitEntity(
     /** Per-item reminder override: DEFAULT, NOTIFICATION, ALARM, or MUTED. */
     val reminderStyleOverride: String = "DEFAULT",
     /** Optional time-of-day grouping bucket: MORNING, AFTERNOON, EVENING, NIGHT, MIDNIGHT, or ANYTIME. */
-    val timeOfDay: String = HabitTimeOfDay.ANYTIME.name
+    val timeOfDay: String = HabitTimeOfDay.ANYTIME.name,
+    /** Anchor epoch day for INTERVAL ("Every N Days") schedules; falls back to [createdAtEpochDay] when null. */
+    val scheduleStartEpochDay: Long? = null
 ) {
     fun timeOfDayBucket(): HabitTimeOfDay = HabitTimeOfDay.fromName(timeOfDay)
 
@@ -138,10 +140,31 @@ data class HabitEntity(
         ScheduleType.TIMES_PER_WEEK -> true
         ScheduleType.TIMES_PER_MONTH -> true
         ScheduleType.INTERVAL -> {
-            val interval = scheduleTargetCount.coerceAtLeast(2)
-            val delta = date.toEpochDay() - createdAtEpochDay
+            val interval = scheduleTargetCount.coerceIn(2, 90)
+            val anchor = scheduleStartEpochDay ?: createdAtEpochDay
+            val delta = date.toEpochDay() - anchor
             Math.floorMod(delta, interval.toLong()) == 0L
         }
+    }
+
+    /** Returns the next [count] scheduled dates on or after [from] (used for editor preview captions). */
+    fun nextScheduledDates(from: LocalDate = LocalDate.now(), count: Int = 3): List<LocalDate> {
+        if (count <= 0) return emptyList()
+        val result = mutableListOf<LocalDate>()
+        var cursor = from
+        val maxLookahead = when (scheduleType) {
+            ScheduleType.INTERVAL -> scheduleTargetCount.coerceIn(2, 90) * (count + 1)
+            else -> 60
+        }
+        var steps = 0
+        while (result.size < count && steps <= maxLookahead) {
+            if (isScheduledOnDate(cursor)) {
+                result.add(cursor)
+            }
+            cursor = cursor.plusDays(1)
+            steps++
+        }
+        return result
     }
 
     fun isPausedOn(date: LocalDate, globalVacationEnabled: Boolean = false, globalVacationSinceEpochDay: Long? = null): Boolean {
@@ -175,13 +198,23 @@ data class HabitEntity(
                     val ordered = List(7) { offset -> weekStartDay.plus(offset.toLong()) }
                     val selected = ordered.filter { isScheduledOnDay(it) }
                     if (selected.isEmpty()) null
-                    else selected.joinToString(" · ") { it.getDisplayName(TextStyle.SHORT, Locale.getDefault()) }
+                    else selected.joinToString("·") { dow ->
+                        when (dow) {
+                            DayOfWeek.MONDAY -> "M"
+                            DayOfWeek.TUESDAY -> "T"
+                            DayOfWeek.WEDNESDAY -> "W"
+                            DayOfWeek.THURSDAY -> "Th"
+                            DayOfWeek.FRIDAY -> "F"
+                            DayOfWeek.SATURDAY -> "Sa"
+                            DayOfWeek.SUNDAY -> "Su"
+                        }
+                    }
                 }
             }
         }
-        ScheduleType.TIMES_PER_WEEK -> "${scheduleTargetCount.coerceIn(1, 6)}× / week"
-        ScheduleType.TIMES_PER_MONTH -> "${scheduleTargetCount.coerceIn(1, 28)}× / month"
-        ScheduleType.INTERVAL -> "Every ${scheduleTargetCount.coerceAtLeast(2)} days"
+        ScheduleType.TIMES_PER_WEEK -> "${scheduleTargetCount.coerceIn(1, 6)}×/wk"
+        ScheduleType.TIMES_PER_MONTH -> "${scheduleTargetCount.coerceIn(1, 28)}×/mo"
+        ScheduleType.INTERVAL -> "Every ${scheduleTargetCount.coerceIn(2, 90)}d"
     }
 
     fun polarityBadgeLabel(): String? = when {

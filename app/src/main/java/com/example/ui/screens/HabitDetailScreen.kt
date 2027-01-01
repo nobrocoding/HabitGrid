@@ -104,6 +104,7 @@ fun HabitDetailScreen(
     onTogglePause: (habitId: Long, paused: Boolean) -> Unit = { _, _ -> },
     onOpenMilestoneCard: (com.example.domain.MilestoneCardData) -> Unit = {},
     onSaveDayNote: ((habitId: Long, epochDay: Long, note: String?) -> Unit)? = null,
+    onSaveQuitCleanStatus: ((habitId: Long, epochDay: Long, cleanStatus: Int, note: String?) -> Unit)? = null,
     motivationLine: String? = null
 ) {
     var selectedEpochDay by remember { mutableStateOf<Long?>(null) }
@@ -171,6 +172,10 @@ fun HabitDetailScreen(
         val revivedDays = remember(habitWithLogs.logs) { StreakCalculator.revivedDaysSet(habitWithLogs.logs) }
         val notesDays = remember(habitWithLogs.logs) {
             habitWithLogs.logs.asSequence().filter { it.cleanNote() != null }.map { it.epochDay }.toSet()
+        }
+        val cleanStatusMap = remember(habitWithLogs.logs) {
+            if (!habit.isQuitHabit) emptyMap()
+            else habitWithLogs.logs.associate { it.epochDay to StreakCalculator.quitCleanStatusForDay(habit, it) }
         }
         val stats = remember(habit, habitWithLogs.logs, today, weekStartDay, globalVacationEnabled, globalVacationSinceEpochDay, exceptions) {
             StreakCalculator.computeStats(
@@ -609,7 +614,7 @@ fun HabitDetailScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Last 52 Weeks",
+                                text = if (habit.isQuitHabit) "365-Day Clean Grid" else "Last 52 Weeks",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -627,6 +632,7 @@ fun HabitDetailScreen(
                             countsByEpochDay = countsMap,
                             revivedEpochDays = revivedDays,
                             notesEpochDays = notesDays,
+                            cleanStatusByEpochDay = cleanStatusMap,
                             weekCount = 52,
                             tileSize = 13.dp,
                             tileSpacing = 3.5.dp,
@@ -646,32 +652,53 @@ fun HabitDetailScreen(
                         Spacer(modifier = Modifier.height(12.dp))
 
                         // Harmonized intensity legend
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.End,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "Less",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            legendColors.forEach { swatchColor ->
-                                Surface(
-                                    shape = RoundedCornerShape(3.dp),
-                                    color = swatchColor,
-                                    border = if (highContrast) BorderStroke(0.75.dp, MaterialTheme.colorScheme.outline) else null,
-                                    modifier = Modifier.size(11.dp)
-                                ) {}
-                                Spacer(modifier = Modifier.width(3.dp))
+                        if (habit.isQuitHabit) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Surface(shape = RoundedCornerShape(3.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), modifier = Modifier.size(11.dp)) {}
+                                    Text("Slip", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Surface(shape = RoundedCornerShape(3.dp), color = legendColors[2], modifier = Modifier.size(11.dp)) {}
+                                    Text("Partial", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Surface(shape = RoundedCornerShape(3.dp), color = legendColors[4], modifier = Modifier.size(11.dp)) {}
+                                    Text("Clean", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text(
-                                text = "More",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.End,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Less",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                legendColors.forEach { swatchColor ->
+                                    Surface(
+                                        shape = RoundedCornerShape(3.dp),
+                                        color = swatchColor,
+                                        border = if (highContrast) BorderStroke(0.75.dp, MaterialTheme.colorScheme.outline) else null,
+                                        modifier = Modifier.size(11.dp)
+                                    ) {}
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                }
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = "More",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }
@@ -696,6 +723,7 @@ fun HabitDetailScreen(
             initialCount = logEntry?.count ?: 0,
             initialDecimalValue = logEntry?.effectiveCount(),
             initialNote = logEntry?.cleanNote(),
+            initialCleanStatus = StreakCalculator.quitCleanStatusForDay(habitWithLogs.habit, logEntry),
             onDismiss = { selectedEpochDay = null },
             onSaveCount = { newCount ->
                 onSaveDayCount(habitWithLogs.habit.id, tappedDay, newCount)
@@ -705,6 +733,9 @@ fun HabitDetailScreen(
             },
             onSaveNote = onSaveDayNote?.let { cb ->
                 { note -> cb(habitWithLogs.habit.id, tappedDay, note) }
+            },
+            onSaveQuitCleanStatus = onSaveQuitCleanStatus?.let { cb ->
+                { status, note -> cb(habitWithLogs.habit.id, tappedDay, status, note) }
             }
         )
     }

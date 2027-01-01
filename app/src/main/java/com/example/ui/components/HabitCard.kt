@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
@@ -18,6 +19,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -86,6 +88,8 @@ import com.example.domain.HeatmapTileState
 import com.example.domain.StreakCalculator
 import com.example.domain.UnitCatalog
 import com.example.ui.theme.LocalHighContrast
+import com.example.ui.theme.MotionTokens
+import com.example.ui.theme.pressBounce
 import kotlinx.coroutines.delay
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -101,7 +105,8 @@ fun formatTileTooltipText(
     isRevived: Boolean = false,
     tileState: HeatmapTileState = HeatmapTileState.NORMAL,
     exceptionLabel: String? = null,
-    decimalValue: Double? = null
+    decimalValue: Double? = null,
+    cleanStatus: Int = com.example.data.local.QuitCleanStatus.UNLOGGED
 ): String {
     val dateText = LocalDate.ofEpochDay(epochDay).format(shortTileDateFormatter)
     val effectiveValue = decimalValue ?: count.toDouble()
@@ -114,12 +119,19 @@ fun formatTileTooltipText(
         }
         tileState == HeatmapTileState.PAUSED -> "$dateText · Paused (streak frozen)"
         tileState == HeatmapTileState.REST -> "$dateText · Rest day"
-        habit.isQuitHabit && habit.trackingType == TrackingType.BINARY -> {
-            if (effectiveValue >= 0.9999) "$dateText · Slipped" else "$dateText · Stayed clean"
+        habit.isQuitHabit && habit.trackingType == TrackingType.BINARY -> when {
+            cleanStatus == com.example.data.local.QuitCleanStatus.SLIP || effectiveValue >= 0.9999 -> "$dateText · Slip"
+            cleanStatus == com.example.data.local.QuitCleanStatus.PARTIAL -> "$dateText · Partially clean"
+            cleanStatus == com.example.data.local.QuitCleanStatus.CLEAN -> "$dateText · Fully clean"
+            else -> "$dateText · Stayed clean"
         }
         habit.isQuitHabit -> {
             val progress = UnitCatalog.formatProgress(effectiveValue, effectiveTarget, habit.unit, compact = false)
-            val suffix = if (effectiveValue > effectiveTarget + 0.0001) " (over limit)" else " (clean)"
+            val suffix = when {
+                cleanStatus == com.example.data.local.QuitCleanStatus.SLIP || effectiveValue > effectiveTarget * 1.5 + 0.0001 -> " (slip)"
+                cleanStatus == com.example.data.local.QuitCleanStatus.PARTIAL || effectiveValue > effectiveTarget + 0.0001 -> " (partially clean)"
+                else -> " (clean)"
+            }
             "$dateText · $progress$suffix"
         }
         habit.trackingType == TrackingType.BINARY -> {
@@ -175,6 +187,10 @@ fun HabitCard(
     val notesDays = remember(habitWithLogs.logs) {
         habitWithLogs.logs.asSequence().filter { it.cleanNote() != null }.map { it.epochDay }.toSet()
     }
+    val cleanStatusMap = remember(habitWithLogs.logs) {
+        if (!habit.isQuitHabit) emptyMap()
+        else habitWithLogs.logs.associate { it.epochDay to StreakCalculator.quitCleanStatusForDay(habit, it) }
+    }
     val currentStreak = remember(habit, logsByDay, today, weekStartDay, globalVacationEnabled, globalVacationSinceEpochDay, exceptions) {
         StreakCalculator.calculateCurrentStreakFromLogs(
             habit = habit,
@@ -209,6 +225,8 @@ fun HabitCard(
     val todayTarget = habit.effectiveDailyTarget()
     val todayStep = habit.effectiveQuickStep()
     val isSlipToday = StreakCalculator.isSlipDay(habit, todayLog)
+    val isPartialToday = StreakCalculator.isPartialCleanDay(habit, todayLog)
+    val todayCleanStatus = StreakCalculator.quitCleanStatusForDay(habit, todayLog)
     val isDoneToday = StreakCalculator.isSatisfiedOnDate(habit, today, todayLog, today)
     val isPausedToday = habit.isPausedOn(today, globalVacationEnabled, globalVacationSinceEpochDay)
     val isProtectedToday = isPausedToday || activeExceptionToday != null
@@ -223,18 +241,21 @@ fun HabitCard(
     var bounceTrigger by remember { mutableStateOf(false) }
     LaunchedEffect(bounceTrigger) {
         if (bounceTrigger) {
-            delay(140)
+            delay(130)
             bounceTrigger = false
         }
     }
     val checkScale by animateFloatAsState(
         targetValue = if (bounceTrigger) 1.12f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
+        animationSpec = MotionTokens.bouncyFloat,
         label = "check_scale"
     )
+    val checkCornerRadius by animateDpAsState(
+        targetValue = if (bounceTrigger) 12.dp else 21.dp,
+        animationSpec = MotionTokens.bouncyDp,
+        label = "check_corner_morph"
+    )
+    val checkShape = RoundedCornerShape(checkCornerRadius)
 
     val cardColor = MaterialTheme.colorScheme.surfaceContainerLow
 
@@ -245,7 +266,7 @@ fun HabitCard(
             highContrast -> MaterialTheme.colorScheme.outline
             else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
         },
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = MotionTokens.snappyColor,
         label = "habit_card_highlight_border"
     )
     val borderWidth = when {
@@ -328,33 +349,68 @@ fun HabitCard(
                         // Action control (Build vs Quit, Binary vs Countable)
                         Box(modifier = Modifier.wrapContentWidth()) {
                             if (habit.isQuitHabit && habit.trackingType == TrackingType.BINARY) {
+                                val isExplicitCleanToday = todayCleanStatus == com.example.data.local.QuitCleanStatus.CLEAN
                                 val containerColor by animateColorAsState(
-                                    targetValue = if (isSlipToday) MaterialTheme.colorScheme.errorContainer
-                                    else accent.copy(alpha = if (highContrast) 0.26f else 0.18f),
+                                    targetValue = when {
+                                        isSlipToday -> MaterialTheme.colorScheme.surfaceContainerHighest
+                                        isPartialToday -> accent.copy(alpha = if (highContrast) 0.30f else 0.16f)
+                                        isExplicitCleanToday -> accent
+                                        else -> accent.copy(alpha = if (highContrast) 0.24f else 0.14f)
+                                    },
+                                    animationSpec = MotionTokens.snappyColor,
                                     label = "quit_binary_bg"
                                 )
                                 val contentTint by animateColorAsState(
-                                    targetValue = if (isSlipToday) MaterialTheme.colorScheme.error
-                                    else accent,
+                                    targetValue = when {
+                                        isSlipToday -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        isExplicitCleanToday -> Color.White
+                                        else -> accent
+                                    },
+                                    animationSpec = MotionTokens.snappyColor,
                                     label = "quit_binary_tint"
                                 )
+                                val quitLabel = when {
+                                    isSlipToday -> "Slip"
+                                    isPartialToday -> "Partial"
+                                    isExplicitCleanToday -> "Clean"
+                                    else -> "Check in"
+                                }
+                                val quitInteraction = remember(habit.id) { MutableInteractionSource() }
 
                                 Surface(
-                                    shape = CircleShape,
+                                    shape = checkShape,
                                     color = containerColor,
-                                    border = if (highContrast || isSlipToday) {
-                                        BorderStroke(1.25.dp, contentTint)
+                                    border = if (highContrast || isSlipToday || isPartialToday) {
+                                        BorderStroke(
+                                            1.dp,
+                                            if (isSlipToday) MaterialTheme.colorScheme.outlineVariant else accent.copy(alpha = 0.55f)
+                                        )
                                     } else null,
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
                                         .height(40.dp)
                                         .scale(checkScale)
-                                        .clip(CircleShape)
-                                        .clickable(enabled = !habit.isArchived && !isPausedToday) {
-                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                            bounceTrigger = true
-                                            onToggleBinaryToday()
-                                        }
+                                        .pressBounce(quitInteraction, pressedScale = 0.95f, enabled = !habit.isArchived && !isPausedToday)
+                                        .clip(checkShape)
+                                        .combinedClickable(
+                                            interactionSource = quitInteraction,
+                                            indication = androidx.compose.material3.ripple(bounded = true),
+                                            enabled = !habit.isArchived && !isPausedToday,
+                                            onClick = {
+                                                com.example.haptics.HapticsEngine.playHabitCheck(
+                                                    context = context,
+                                                    view = view,
+                                                    isCompleting = !isExplicitCleanToday,
+                                                    settings = hapticSettings
+                                                )
+                                                bounceTrigger = true
+                                                onToggleBinaryToday()
+                                            },
+                                            onLongClick = {
+                                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                                onEditTileDate(todayEpoch)
+                                            }
+                                        )
                                         .testTag("habit_check_${habit.id}")
                                 ) {
                                     Row(
@@ -364,14 +420,14 @@ fun HabitCard(
                                     ) {
                                         Icon(
                                             imageVector = if (isSlipToday) Icons.Rounded.WarningAmber else Icons.Rounded.Shield,
-                                            contentDescription = if (isSlipToday) "Logged slip today, tap to restore clean" else "Clean today, tap to log slip",
+                                            contentDescription = "Tap to log clean, hold for Partial or Slip",
                                             tint = contentTint,
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Text(
-                                            text = if (isSlipToday) "Slip" else "Clean",
+                                            text = quitLabel,
                                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = if (isSlipToday) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+                                            color = if (isExplicitCleanToday) Color.White else MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1
                                         )
                                     }
@@ -380,16 +436,19 @@ fun HabitCard(
                                 val containerColor by animateColorAsState(
                                     targetValue = if (isDoneToday) accent
                                     else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    animationSpec = MotionTokens.snappyColor,
                                     label = "binary_bg"
                                 )
                                 val iconTint by animateColorAsState(
                                     targetValue = if (isDoneToday) Color.White
                                     else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    animationSpec = MotionTokens.snappyColor,
                                     label = "binary_tint"
                                 )
+                                val binaryInteraction = remember(habit.id) { MutableInteractionSource() }
 
                                 Surface(
-                                    shape = CircleShape,
+                                    shape = checkShape,
                                     color = containerColor,
                                     border = if (highContrast && !isDoneToday) {
                                         BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline)
@@ -398,8 +457,13 @@ fun HabitCard(
                                         .minimumInteractiveComponentSize()
                                         .size(42.dp)
                                         .scale(checkScale)
-                                        .clip(CircleShape)
-                                        .clickable(enabled = !habit.isArchived && !isPausedToday) {
+                                        .pressBounce(binaryInteraction, pressedScale = 0.95f, enabled = !habit.isArchived && !isPausedToday)
+                                        .clip(checkShape)
+                                        .clickable(
+                                            interactionSource = binaryInteraction,
+                                            indication = androidx.compose.material3.ripple(bounded = true),
+                                            enabled = !habit.isArchived && !isPausedToday
+                                        ) {
                                             com.example.haptics.HapticsEngine.playHabitCheck(
                                                 context = context,
                                                 view = view,
@@ -463,12 +527,17 @@ fun HabitCard(
                                         modifier = Modifier.padding(horizontal = 3.dp)
                                     ) {
                                         if (todayValue > 0.0 && !habit.isArchived && !isPausedToday) {
+                                            val decInteraction = remember(habit.id) { MutableInteractionSource() }
                                             Box(
                                                 contentAlignment = Alignment.Center,
                                                 modifier = Modifier
                                                     .size(width = 30.dp, height = 38.dp)
+                                                    .pressBounce(decInteraction, pressedScale = 0.92f)
                                                     .clip(CircleShape)
-                                                    .clickable {
+                                                    .clickable(
+                                                        interactionSource = decInteraction,
+                                                        indication = androidx.compose.material3.ripple(bounded = true)
+                                                    ) {
                                                         com.example.haptics.HapticsEngine.playHabitStep(
                                                             context = context,
                                                             view = view,
@@ -488,12 +557,16 @@ fun HabitCard(
                                             }
                                         }
 
+                                        val incInteraction = remember(habit.id) { MutableInteractionSource() }
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             modifier = Modifier
                                                 .height(38.dp)
+                                                .pressBounce(incInteraction, pressedScale = 0.95f, enabled = !habit.isArchived && !isPausedToday)
                                                 .clip(CircleShape)
                                                 .combinedClickable(
+                                                    interactionSource = incInteraction,
+                                                    indication = androidx.compose.material3.ripple(bounded = true),
                                                     enabled = !habit.isArchived && !isPausedToday,
                                                     onClick = {
                                                         com.example.haptics.HapticsEngine.playHabitStep(
@@ -528,11 +601,11 @@ fun HabitCard(
                                                 targetState = todayValue,
                                                 transitionSpec = {
                                                     if (targetState >= initialState) {
-                                                        (slideInVertically { it / 2 } + fadeIn())
-                                                            .togetherWith(slideOutVertically { -it / 2 } + fadeOut())
+                                                        (slideInVertically(MotionTokens.bouncyIntOffset) { it / 2 } + fadeIn(MotionTokens.snappyFloat))
+                                                            .togetherWith(slideOutVertically(MotionTokens.bouncyIntOffset) { -it / 2 } + fadeOut(MotionTokens.snappyFloat))
                                                     } else {
-                                                        (slideInVertically { -it / 2 } + fadeIn())
-                                                            .togetherWith(slideOutVertically { it / 2 } + fadeOut())
+                                                        (slideInVertically(MotionTokens.bouncyIntOffset) { -it / 2 } + fadeIn(MotionTokens.snappyFloat))
+                                                            .togetherWith(slideOutVertically(MotionTokens.bouncyIntOffset) { it / 2 } + fadeOut(MotionTokens.snappyFloat))
                                                     }
                                                 },
                                                 label = "counter_roll"
@@ -605,7 +678,11 @@ fun HabitCard(
                                         modifier = Modifier.size(13.dp)
                                     )
                                     Text(
-                                        text = "$currentStreak day streak",
+                                        text = if (habit.isQuitHabit) {
+                                            if (currentStreak == 1) "1 day clean" else "$currentStreak days clean"
+                                        } else {
+                                            "$currentStreak day streak"
+                                        },
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             fontWeight = FontWeight.Bold,
                                             fontFeatureSettings = "tnum"
@@ -639,7 +716,12 @@ fun HabitCard(
                             )
                         } else if (!isProtectedToday) {
                             Text(
-                                text = if (isRestToday) "Rest day today" else if (habit.isQuitHabit) "Start clean streak" else "Start a streak today",
+                                text = when {
+                                    isRestToday -> "Rest day today"
+                                    habit.isQuitHabit && isSlipToday -> "Fresh start tomorrow"
+                                    habit.isQuitHabit -> "Start clean streak"
+                                    else -> "Start a streak today"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -845,10 +927,10 @@ fun HabitCard(
 
                 AnimatedVisibility(
                     visible = !transientMotivationLine.isNullOrBlank(),
-                    enter = fadeIn(animationSpec = androidx.compose.animation.core.tween(260)) +
-                        expandVertically(animationSpec = androidx.compose.animation.core.tween(220)),
-                    exit = fadeOut(animationSpec = androidx.compose.animation.core.tween(320)) +
-                        shrinkVertically(animationSpec = androidx.compose.animation.core.tween(220))
+                    enter = fadeIn(animationSpec = MotionTokens.snappyFloat) +
+                        expandVertically(animationSpec = MotionTokens.spatialIntSize),
+                    exit = fadeOut(animationSpec = MotionTokens.snappyFloat) +
+                        shrinkVertically(animationSpec = MotionTokens.spatialIntSize)
                 ) {
                     Text(
                         text = transientMotivationLine.orEmpty(),
@@ -880,6 +962,7 @@ fun HabitCard(
                             countsByEpochDay = countsMap,
                             revivedEpochDays = revivedDays,
                             notesEpochDays = notesDays,
+                            cleanStatusByEpochDay = cleanStatusMap,
                             selectedEpochDay = selectedTileEpoch,
                             today = today,
                             weekStartDay = weekStartDay,
@@ -898,6 +981,7 @@ fun HabitCard(
                             countsByEpochDay = countsMap,
                             revivedEpochDays = revivedDays,
                             notesEpochDays = notesDays,
+                            cleanStatusByEpochDay = cleanStatusMap,
                             selectedEpochDay = selectedTileEpoch,
                             today = today,
                             weekStartDay = weekStartDay,
@@ -916,6 +1000,7 @@ fun HabitCard(
                             countsByEpochDay = countsMap,
                             revivedEpochDays = revivedDays,
                             notesEpochDays = notesDays,
+                            cleanStatusByEpochDay = cleanStatusMap,
                             weekCount = gridDensity.weekCount,
                             tileSize = gridDensity.tileSizeDp.dp,
                             tileSpacing = gridDensity.tileSpacingDp.dp,
@@ -937,8 +1022,8 @@ fun HabitCard(
 
                 AnimatedVisibility(
                     visible = selectedTileEpoch != null,
-                    enter = expandVertically(spring(dampingRatio = Spring.DampingRatioMediumBouncy)) + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
+                    enter = expandVertically(MotionTokens.spatialIntSize) + fadeIn(MotionTokens.snappyFloat),
+                    exit = shrinkVertically(MotionTokens.spatialIntSize) + fadeOut(MotionTokens.snappyFloat)
                 ) {
                     val epoch = selectedTileEpoch ?: return@AnimatedVisibility
                     val tileLog = logsByDay[epoch]
@@ -954,7 +1039,8 @@ fun HabitCard(
                         globalVacationSinceEpochDay = globalVacationSinceEpochDay,
                         exceptions = exceptions
                     )
-                    val tooltipText = remember(habit, epoch, tileLog, tileCount, isRevived, tileState, tileException) {
+                    val tileCleanStatus = StreakCalculator.quitCleanStatusForDay(habit, tileLog)
+                    val tooltipText = remember(habit, epoch, tileLog, tileCount, isRevived, tileState, tileException, tileCleanStatus) {
                         formatTileTooltipText(
                             habit = habit,
                             epochDay = epoch,
@@ -962,7 +1048,8 @@ fun HabitCard(
                             isRevived = isRevived,
                             tileState = tileState,
                             exceptionLabel = tileException?.displayLabel(),
-                            decimalValue = tileLog?.effectiveCount()
+                            decimalValue = tileLog?.effectiveCount(),
+                            cleanStatus = tileCleanStatus
                         )
                     }
                     Surface(

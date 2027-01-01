@@ -56,7 +56,8 @@ object HabitReminderScheduler {
     /** Pure calculation for unit testing: returns the next scheduled trigger epoch millis. */
     fun computeNextTriggerEpochMillis(
         habit: HabitEntity,
-        now: ZonedDateTime = ZonedDateTime.now()
+        now: ZonedDateTime = ZonedDateTime.now(),
+        skipTodayIfQuotaMet: Boolean = false
     ): Long? {
         val hour = habit.scheduledHour ?: return null
         val minute = habit.scheduledMinute ?: return null
@@ -66,9 +67,10 @@ object HabitReminderScheduler {
 
         val targetTime = LocalTime.of(hour.coerceIn(0, 23), minute.coerceIn(0, 59))
         val maxSearchDays = if (habit.scheduleType == ScheduleType.INTERVAL) {
-            (habit.scheduleTargetCount.coerceAtLeast(2) + 2).toLong()
-        } else 7L
-        for (dayOffset in 0L..maxSearchDays) {
+            (habit.scheduleTargetCount.coerceIn(2, 90) + 2).toLong()
+        } else 14L
+        val startOffset = if (skipTodayIfQuotaMet) 1L else 0L
+        for (dayOffset in startOffset..maxSearchDays) {
             val candidateDate = now.toLocalDate().plusDays(dayOffset)
             val scheduled = when (habit.scheduleType) {
                 ScheduleType.DAILY -> habit.isScheduledOnDay(candidateDate.dayOfWeek)
@@ -86,7 +88,8 @@ object HabitReminderScheduler {
     fun syncHabitReminders(
         context: Context,
         habitsWithLogs: List<HabitWithLogs>,
-        globalVacationEnabled: Boolean = false
+        globalVacationEnabled: Boolean = false,
+        weekStartDay: java.time.DayOfWeek = java.time.DayOfWeek.MONDAY
     ) {
         ensureChannel(context)
         val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
@@ -106,7 +109,17 @@ object HabitReminderScheduler {
                 continue
             }
 
-            val nextTrigger = computeNextTriggerEpochMillis(habit, now) ?: continue
+            val logsMap = StreakCalculator.logEntitiesByEpochDay(hwl.logs)
+            val quotaAlreadyMetToday = (habit.scheduleType == ScheduleType.TIMES_PER_WEEK ||
+                habit.scheduleType == ScheduleType.TIMES_PER_MONTH) &&
+                !StreakCalculator.isDueToday(
+                    habit = habit,
+                    logsByDay = logsMap,
+                    today = today,
+                    weekStartDay = weekStartDay,
+                    globalVacationEnabled = globalVacationEnabled
+                )
+            val nextTrigger = computeNextTriggerEpochMillis(habit, now, skipTodayIfQuotaMet = quotaAlreadyMetToday) ?: continue
             scheduleAlarm(alarmManager, nextTrigger, pi)
         }
     }
@@ -189,8 +202,12 @@ object HabitReminderScheduler {
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(habit.name)
             .setContentText(
-                if (currentStreak > 0) "Time to keep your $currentStreak-day streak alive!"
-                else "Time for your scheduled habit."
+                when {
+                    habit.isQuitHabit && currentStreak > 0 -> "Check in on your $currentStreak-day clean streak."
+                    habit.isQuitHabit -> "Check in on your clean streak today."
+                    currentStreak > 0 -> "Time to keep your $currentStreak-day streak alive!"
+                    else -> "Time for your scheduled habit."
+                }
             )
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_MAX)
@@ -236,7 +253,12 @@ class HabitAlarmReceiver : BroadcastReceiver() {
                 val logsMap = StreakCalculator.logEntitiesByEpochDay(hwl.logs)
 
                 // Re-schedule next eligible alarm automatically (even if today is covered by an exception)
-                HabitReminderScheduler.syncHabitReminders(context, listOf(hwl), prefs.vacationModeEnabled)
+                HabitReminderScheduler.syncHabitReminders(
+                    context = context,
+                    habitsWithLogs = listOf(hwl),
+                    globalVacationEnabled = prefs.vacationModeEnabled,
+                    weekStartDay = prefs.weekStartDay.dayOfWeek
+                )
 
                 if (hwl.habit.isPausedOn(today, prefs.vacationModeEnabled, prefs.vacationSinceEpochDay) ||
                     ExceptionResolver.isCoveredByException(hwl.habit, today, exceptionsList)
@@ -254,7 +276,12 @@ class HabitAlarmReceiver : BroadcastReceiver() {
                 )
                 if (!isDue) return@launch
 
-                val doneToday = !hwl.habit.isQuitHabit && StreakCalculator.isSatisfied(hwl.habit, logsMap[today.toEpochDay()])
+                val todayLog = logsMap[today.toEpochDay()]
+                val doneToday = if (hwl.habit.isQuitHabit) {
+                    StreakCalculator.quitCleanStatusForDay(hwl.habit, todayLog) != com.example.data.local.QuitCleanStatus.UNLOGGED
+                } else {
+                    StreakCalculator.isSatisfied(hwl.habit, todayLog)
+                }
                 val streak = StreakCalculator.calculateCurrentStreakFromLogs(
                     habit = hwl.habit,
                     logsByDay = logsMap,

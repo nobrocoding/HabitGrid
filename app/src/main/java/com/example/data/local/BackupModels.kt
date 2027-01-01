@@ -4,7 +4,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 data class HabitBackupPayload(
-    val version: Int = 9,
+    val version: Int = 11,
     val exportedAtIso: String,
     val habits: List<BackupHabit> = emptyList(),
     val logs: List<BackupLog> = emptyList(),
@@ -77,7 +77,8 @@ data class BackupHabit(
     val dailyTargetDecimal: Double? = null,
     val isHidden: Boolean = false,
     val reminderStyleOverride: String = "DEFAULT",
-    val timeOfDay: String = HabitTimeOfDay.ANYTIME.name
+    val timeOfDay: String = HabitTimeOfDay.ANYTIME.name,
+    val scheduleStartIsoDate: String? = null
 )
 
 @Serializable
@@ -88,7 +89,8 @@ data class BackupLog(
     val isRevived: Boolean = false,
     val completedAtEpochMillis: Long? = null,
     val decimalCount: Double? = null,
-    val note: String? = null
+    val note: String? = null,
+    val cleanStatus: Int = 0
 )
 
 @Serializable
@@ -138,5 +140,12 @@ data class BackupTask(
     val updatedAtMillis: Long = 0L,
     val isHidden: Boolean = false,
     val reminderStyleOverride: String = "DEFAULT",
-    val colorArgb: Long? = null
+    val colorArgb: Long? = null,
+    val repeatType: String = TaskRepeatType.NONE.name,
+    val repeatInterval: Int = 1,
+    val repeatDaysMask: Int = 0,
+    val repeatEndIsoDate: String? = null,
+    val repeatMaxOccurrences: Int? = null,
+    val repeatOccurrenceCount: Int = 0,
+    val repeatSeriesId: Long? = null
 )

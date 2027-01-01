@@ -93,16 +93,21 @@ import com.example.domain.StatsSnapshot
 import com.example.domain.StreakCalculator
 import com.example.ui.AiInsightUiState
 import com.example.ui.components.AiInsightsCard
+import com.example.ui.components.CleanDaysHeatmapCard
 import com.example.ui.components.FloatingLiquidGlassHeader
 import com.example.ui.components.IconRegistry
 import com.example.ui.components.LiquidGlassCoinPill
 import com.example.ui.components.LiquidGlassIconButton
+import com.example.ui.components.SlidingSegmentedTrack
 import com.example.ui.components.bindToScroll
 import com.example.ui.components.liquidGlassSource
 import com.example.ui.components.rememberLiquidGlassBackdrop
 import com.example.ui.theme.HabitPalettes
 import com.example.ui.theme.LocalHighContrast
 import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.MotionTokens
+import com.example.ui.theme.pressBounce
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import java.text.NumberFormat
 import java.time.LocalDate
 import java.time.format.TextStyle
@@ -134,7 +139,10 @@ fun StatsScreen(
     exceptions: List<com.example.data.local.HabitExceptionEntity> = emptyList(),
     coinTransactions: List<com.example.data.local.ReviveCoinTransactionEntity> = emptyList(),
     onOpenWrapped: (com.example.domain.WrappedSummary) -> Unit = {},
-    motivationLine: String? = null
+    motivationLine: String? = null,
+    onSaveQuitCleanStatus: ((habitId: Long, epochDay: Long, cleanStatus: Int, note: String?) -> Unit)? = null,
+    onSaveDayCountDecimal: ((habitId: Long, epochDay: Long, value: Double) -> Unit)? = null,
+    onSaveDayNote: ((habitId: Long, epochDay: Long, note: String?) -> Unit)? = null
 ) {
     val listState = rememberLazyListState()
     val backdrop = rememberLiquidGlassBackdrop()
@@ -149,6 +157,10 @@ fun StatsScreen(
         }
     }
     var selectedRange by remember { mutableStateOf(StatsRange.MONTH) }
+    var showCleanDaysOnly by remember { mutableStateOf(false) }
+    val activeQuitHabits = remember(habitsWithLogs) {
+        habitsWithLogs.filter { it.habit.isQuitHabit && !it.habit.isArchived && !it.habit.isHidden }
+    }
 
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -283,6 +295,124 @@ fun StatsScreen(
                             }
                         }
                     } else {
+                        // 0. Toggleable "Clean Days Only" 365-day Quit Heatmap switch
+                        if (activeQuitHabits.isNotEmpty()) {
+                            item(key = "clean_days_toggle") {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (showCleanDaysOnly) scheme.primaryContainer else scheme.surfaceContainerLow,
+                                    border = BorderStroke(
+                                        width = if (highContrast) 1.5.dp else 0.75.dp,
+                                        color = if (showCleanDaysOnly) scheme.primary.copy(alpha = 0.4f) else scheme.outlineVariant.copy(alpha = 0.65f)
+                                    ),
+                                    onClick = {
+                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                        showCleanDaysOnly = !showCleanDaysOnly
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("stats_clean_days_only_toggle")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Clean Days Only (${activeQuitHabits.size} Quit)",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = if (showCleanDaysOnly) scheme.onPrimaryContainer else scheme.onSurface
+                                        )
+                                        androidx.compose.material3.Switch(
+                                            checked = showCleanDaysOnly,
+                                            onCheckedChange = { checked ->
+                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                showCleanDaysOnly = checked
+                                            },
+                                            modifier = Modifier.testTag("stats_clean_days_only_switch")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (showCleanDaysOnly && activeQuitHabits.isNotEmpty()) {
+                            item(key = "clean_days_365_heatmap") {
+                                CleanDaysHeatmapCard(
+                                    quitHabitsWithLogs = activeQuitHabits,
+                                    today = today,
+                                    weekStartDay = weekStartDay.dayOfWeek,
+                                    globalVacationEnabled = preferences.vacationModeEnabled,
+                                    globalVacationSinceEpochDay = preferences.vacationSinceEpochDay,
+                                    exceptions = exceptions,
+                                    onSaveQuitCleanStatus = onSaveQuitCleanStatus,
+                                    onSaveDayCountDecimal = onSaveDayCountDecimal,
+                                    onSaveDayNote = onSaveDayNote,
+                                    onHabitClick = onHabitClick
+                                )
+                            }
+
+                            itemsIndexed(activeQuitHabits, key = { _, hwl -> "quit_stat_${hwl.habit.id}" }) { _, hwl ->
+                                val logsMap = remember(hwl.logs) { StreakCalculator.logEntitiesByEpochDay(hwl.logs) }
+                                val cleanStreak = remember(hwl, today, weekStartDay, exceptions, preferences.vacationModeEnabled, preferences.vacationSinceEpochDay) {
+                                    StreakCalculator.calculateCurrentStreakFromLogs(
+                                        habit = hwl.habit,
+                                        logsByDay = logsMap,
+                                        today = today,
+                                        weekStartDay = weekStartDay.dayOfWeek,
+                                        globalVacationEnabled = preferences.vacationModeEnabled,
+                                        globalVacationSinceEpochDay = preferences.vacationSinceEpochDay,
+                                        exceptions = exceptions
+                                    )
+                                }
+                                val rowAccent = remember(hwl.habit.colorArgb) { Color(hwl.habit.colorArgb) }
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = scheme.surfaceContainerLow,
+                                    border = cardBorder,
+                                    onClick = { onHabitClick(hwl.habit.id) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = rowAccent.copy(alpha = 0.16f),
+                                            modifier = Modifier.size(38.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = IconRegistry.iconFor(hwl.habit.iconKey),
+                                                    contentDescription = null,
+                                                    tint = rowAccent,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = hwl.habit.name,
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = scheme.onSurface,
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = if (cleanStreak == 1) "1 day clean" else "$cleanStreak days clean",
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontFeatureSettings = "tnum"
+                                            ),
+                                            color = rowAccent
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
                         // 1. Week / Month / Year Segmented Pill Control
                         item(key = "range_selector") {
                             Surface(
@@ -296,36 +426,41 @@ fun StatsScreen(
                                     .fillMaxWidth()
                                     .testTag("stats_range_selector")
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(4.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                SlidingSegmentedTrack(
+                                    selectedIndex = StatsRange.entries.indexOf(selectedRange).coerceAtLeast(0),
+                                    itemCount = StatsRange.entries.size,
+                                    indicatorColor = scheme.primary,
+                                    height = 48.dp,
+                                    spacing = 4.dp,
+                                    modifier = Modifier.padding(4.dp)
                                 ) {
                                     StatsRange.entries.forEach { range ->
                                         val selected = selectedRange == range
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = if (selected) scheme.primary else Color.Transparent,
-                                            onClick = {
-                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                                selectedRange = range
-                                            },
+                                        val interaction = remember(range) { MutableInteractionSource() }
+                                        Box(
+                                            contentAlignment = Alignment.Center,
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .height(48.dp)
+                                                .pressBounce(interaction, pressedScale = 0.96f)
+                                                .clip(CircleShape)
+                                                .clickable(
+                                                    interactionSource = interaction,
+                                                    indication = androidx.compose.material3.ripple(bounded = true)
+                                                ) {
+                                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                    selectedRange = range
+                                                }
                                                 .testTag("stats_range_${range.name.lowercase()}")
                                         ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Text(
-                                                    text = range.label,
-                                                    style = MaterialTheme.typography.labelLarge.copy(
-                                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
-                                                    ),
-                                                    color = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
-                                                    maxLines = 1
-                                                )
-                                            }
+                                            Text(
+                                                text = range.label,
+                                                style = MaterialTheme.typography.labelLarge.copy(
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+                                                ),
+                                                color = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+                                                maxLines = 1
+                                            )
                                         }
                                     }
                                 }
@@ -669,6 +804,7 @@ fun StatsScreen(
                                     }
                                 }
                             }
+                        }
                         }
                     }
                 }
@@ -1170,8 +1306,8 @@ private fun ConsistencyScoreHeroCard(
                         AnimatedContent(
                             targetState = motivationLine,
                             transitionSpec = {
-                                fadeIn(animationSpec = tween(260)) togetherWith
-                                    fadeOut(animationSpec = tween(180))
+                                fadeIn(animationSpec = MotionTokens.snappyFloat) togetherWith
+                                    fadeOut(animationSpec = MotionTokens.snappyFloat)
                             },
                             label = "stats_motivation_crossfade"
                         ) { line ->

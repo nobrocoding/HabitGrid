@@ -129,6 +129,7 @@ fun ContributionHeatmap(
     modifier: Modifier = Modifier,
     revivedEpochDays: Set<Long> = emptySet(),
     notesEpochDays: Set<Long> = emptySet(),
+    cleanStatusByEpochDay: Map<Long, Int> = emptyMap(),
     weekCount: Int = 12,
     tileSize: Dp = 14.dp,
     tileSpacing: Dp = 3.5.dp,
@@ -202,8 +203,8 @@ fun ContributionHeatmap(
     val pausedMarkColor = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = if (highContrast) 0.9f else 0.65f)
     val exceptionFillColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (highContrast) 0.92f else 0.68f)
     val exceptionMarkColor = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = if (highContrast) 0.95f else 0.72f)
-    val slipFillColor = MaterialTheme.colorScheme.errorContainer
-    val slipMarkColor = MaterialTheme.colorScheme.error
+    val slipFillColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.36f else 0.44f)
+    val slipMarkColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (highContrast) 0.90f else 0.65f)
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
 
     Row(
@@ -305,12 +306,14 @@ fun ContributionHeatmap(
                             } else {
                                 val count = countsByEpochDay[epochDay] ?: 0
                                 val isRevived = epochDay in revivedEpochDays
-                                val pseudoLog = if (count > 0 || isRevived) {
+                                val cleanStatus = cleanStatusByEpochDay[epochDay] ?: 0
+                                val pseudoLog = if (count > 0 || isRevived || cleanStatus > 0) {
                                     com.example.data.local.HabitLogEntity(
                                         habitId = habit.id,
                                         epochDay = epochDay,
                                         count = count,
-                                        isRevived = isRevived
+                                        isRevived = isRevived,
+                                        cleanStatus = cleanStatus
                                     )
                                 } else null
                                 val tileState = StreakCalculator.tileStateForDate(
@@ -412,7 +415,7 @@ fun ContributionHeatmap(
                                         )
                                     }
                                     HeatmapTileState.NORMAL, HeatmapTileState.FUTURE -> {
-                                        val level = StreakCalculator.intensityLevel(habit, count)
+                                        val level = StreakCalculator.intensityLevel(habit, pseudoLog)
                                         drawRoundRect(
                                             color = levelColors[level],
                                             topLeft = topLeft,
@@ -511,6 +514,7 @@ fun MiniWeekStrip(
     selectedEpochDay: Long?,
     today: LocalDate,
     notesEpochDays: Set<Long> = emptySet(),
+    cleanStatusByEpochDay: Map<Long, Int> = emptyMap(),
     weekStartDay: DayOfWeek = DayOfWeek.MONDAY,
     globalVacationEnabled: Boolean = false,
     globalVacationSinceEpochDay: Long? = null,
@@ -540,8 +544,9 @@ fun MiniWeekStrip(
             val isRevived = epoch in revivedEpochDays
             val isSelected = epoch == selectedEpochDay
             val count = countsByEpochDay[epoch] ?: 0
-            val pseudoLog = if (count > 0 || isRevived) {
-                com.example.data.local.HabitLogEntity(habit.id, epoch, count, isRevived)
+            val cleanStatus = cleanStatusByEpochDay[epoch] ?: 0
+            val pseudoLog = if (count > 0 || isRevived || cleanStatus > 0) {
+                com.example.data.local.HabitLogEntity(habit.id, epoch, count, isRevived, cleanStatus = cleanStatus)
             } else null
             val tileState = StreakCalculator.tileStateForDate(
                 habit = habit,
@@ -552,14 +557,14 @@ fun MiniWeekStrip(
                 globalVacationSinceEpochDay = globalVacationSinceEpochDay,
                 exceptions = exceptions
             )
-            val level = StreakCalculator.intensityLevel(habit, count)
+            val level = StreakCalculator.intensityLevel(habit, pseudoLog)
             val bg = when {
                 isFuture -> Color.Transparent
                 tileState == HeatmapTileState.REVIVED -> coinTokens.revivedTileFill
                 tileState == HeatmapTileState.EXCEPTION -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (highContrast) 0.94f else 0.72f)
                 tileState == HeatmapTileState.PAUSED -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = if (highContrast) 0.9f else 0.55f)
                 tileState == HeatmapTileState.REST -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.55f else 0.72f)
-                tileState == HeatmapTileState.SLIP -> MaterialTheme.colorScheme.errorContainer
+                tileState == HeatmapTileState.SLIP -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.36f else 0.44f)
                 else -> levelColors[level]
             }
             val textColor = when {
@@ -568,7 +573,7 @@ fun MiniWeekStrip(
                 tileState == HeatmapTileState.EXCEPTION -> MaterialTheme.colorScheme.onSecondaryContainer
                 tileState == HeatmapTileState.PAUSED -> MaterialTheme.colorScheme.onTertiaryContainer
                 tileState == HeatmapTileState.REST -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-                tileState == HeatmapTileState.SLIP -> MaterialTheme.colorScheme.onErrorContainer
+                tileState == HeatmapTileState.SLIP -> MaterialTheme.colorScheme.onSurfaceVariant
                 level == 0 -> MaterialTheme.colorScheme.onSurfaceVariant
                 bg.luminance() > 0.48f -> Color(0xFF101316)
                 else -> Color.White
@@ -578,7 +583,7 @@ fun MiniWeekStrip(
                 isToday -> BorderStroke(2.dp, if (highContrast) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary)
                 tileState == HeatmapTileState.REVIVED -> BorderStroke(1.5.dp, coinTokens.revivedTileStroke)
                 tileState == HeatmapTileState.EXCEPTION -> BorderStroke(1.dp, MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = if (highContrast) 0.85f else 0.35f))
-                tileState == HeatmapTileState.SLIP -> BorderStroke(1.25.dp, MaterialTheme.colorScheme.error)
+                tileState == HeatmapTileState.SLIP -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 isFuture -> BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 highContrast && level == 0 -> BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 else -> null
@@ -680,6 +685,7 @@ fun MonthlyCalendarHeatmap(
     selectedEpochDay: Long? = null,
     today: LocalDate = LocalDate.now(),
     notesEpochDays: Set<Long> = emptySet(),
+    cleanStatusByEpochDay: Map<Long, Int> = emptyMap(),
     weekStartDay: DayOfWeek = DayOfWeek.MONDAY,
     showLegend: Boolean = true,
     tileSize: Dp = 15.dp,
@@ -806,8 +812,8 @@ fun MonthlyCalendarHeatmap(
     val pausedMarkColor = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = if (highContrast) 0.9f else 0.65f)
     val exceptionFillColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (highContrast) 0.92f else 0.68f)
     val exceptionMarkColor = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = if (highContrast) 0.95f else 0.72f)
-    val slipFillColor = MaterialTheme.colorScheme.errorContainer
-    val slipMarkColor = MaterialTheme.colorScheme.error
+    val slipFillColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.36f else 0.44f)
+    val slipMarkColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (highContrast) 0.90f else 0.65f)
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
     val cornerRadius = remember(cornerPx) { CornerRadius(cornerPx, cornerPx) }
     val cellSize = remember(tilePx) { Size(tilePx, tilePx) }
@@ -896,8 +902,9 @@ fun MonthlyCalendarHeatmap(
                         } else {
                             val count = countsByEpochDay[epochDay] ?: 0
                             val isRevived = epochDay in revivedEpochDays
-                            val pseudoLog = if (count > 0 || isRevived) {
-                                com.example.data.local.HabitLogEntity(habit.id, epochDay, count, isRevived)
+                            val cleanStatus = cleanStatusByEpochDay[epochDay] ?: 0
+                            val pseudoLog = if (count > 0 || isRevived || cleanStatus > 0) {
+                                com.example.data.local.HabitLogEntity(habit.id, epochDay, count, isRevived, cleanStatus = cleanStatus)
                             } else null
                             val tileState = StreakCalculator.tileStateForDate(
                                 habit = habit,
@@ -998,7 +1005,7 @@ fun MonthlyCalendarHeatmap(
                                     )
                                 }
                                 HeatmapTileState.NORMAL, HeatmapTileState.FUTURE -> {
-                                    val level = StreakCalculator.intensityLevel(habit, count)
+                                    val level = StreakCalculator.intensityLevel(habit, pseudoLog)
                                     drawRoundRect(
                                         color = levelColors[level],
                                         topLeft = topLeft,

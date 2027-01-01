@@ -24,6 +24,12 @@ class AppContainer private constructor(context: Context) {
         onDataMutated = {
             WidgetRefreshHelper.refreshAllWidgets(appContext)
             HabitQuickTileService.requestRefresh(appContext)
+            runCatching {
+                com.example.notifications.TaskReminderScheduler.syncAllTasks(
+                    appContext,
+                    database.habitDao().getAllTasksIncludingDeleted()
+                )
+            }
         }
     )
 

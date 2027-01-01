@@ -64,6 +64,7 @@ import java.time.LocalDate
 enum class HabitFilter(val label: String) {
     ALL("All"),
     ACTIVE("Active"),
+    QUIT("Quit"),
     ARCHIVED("Archived")
 }
 
@@ -85,6 +86,7 @@ data class DashboardUiState(
     val filteredHabits: List<HabitWithLogs> = emptyList(),
     val filter: HabitFilter = HabitFilter.ACTIVE,
     val activeCount: Int = 0,
+    val quitCount: Int = 0,
     val dueTodayCount: Int = 0,
     val completedTodayCount: Int = 0,
     val archivedCount: Int = 0,
@@ -191,6 +193,7 @@ class HabitViewModel(
         val vacationSince = prefs.vacationSinceEpochDay
 
         val activeHabits = habits.filter { !it.habit.isArchived }
+        val quitHabits = activeHabits.filter { it.habit.isQuitHabit }
         val archivedHabits = habits.filter { it.habit.isArchived }
 
         val dueTodayHabits = activeHabits.filter { hwl ->
@@ -213,6 +216,7 @@ class HabitViewModel(
         val filtered = when (filter) {
             HabitFilter.ALL -> habits
             HabitFilter.ACTIVE -> activeHabits
+            HabitFilter.QUIT -> quitHabits
             HabitFilter.ARCHIVED -> archivedHabits
         }
 
@@ -245,6 +249,7 @@ class HabitViewModel(
             filteredHabits = filtered,
             filter = filter,
             activeCount = activeHabits.size,
+            quitCount = quitHabits.size,
             dueTodayCount = dueTodayHabits.size,
             completedTodayCount = completedToday,
             archivedCount = archivedHabits.size,
@@ -450,6 +455,29 @@ class HabitViewModel(
         }
     }
 
+    fun setQuitCleanStatus(habitId: Long, epochDay: Long, cleanStatus: Int, note: String? = null) {
+        viewModelScope.launch {
+            val today = _today.value
+            val before = repository.getHabitWithLogs(habitId)
+            val previousStreak = before?.let {
+                val prefs = preferencesRepository.getPreferences()
+                val ex = repository.getAllExceptions()
+                StreakCalculator.calculateCurrentStreakFromLogs(
+                    it.habit, StreakCalculator.logEntitiesByEpochDay(it.logs), today,
+                    prefs.weekStartDay.dayOfWeek, prefs.vacationModeEnabled, prefs.vacationSinceEpochDay, ex
+                )
+            } ?: 0
+            val reward = repository.setQuitCleanStatus(habitId, epochDay, cleanStatus, note)
+            handleCoinReward(reward)
+            if (cleanStatus >= com.example.data.local.QuitCleanStatus.PARTIAL) {
+                emitMilestoneIfCrossed(habitId, previousStreak)
+            }
+            if (cleanStatus == com.example.data.local.QuitCleanStatus.SLIP) {
+                _snackbarEvents.emit("Logged slip · Fresh start tomorrow")
+            }
+        }
+    }
+
     fun dismissUpNextPrompt() {
         _upNextPrompt.value = null
     }
@@ -605,7 +633,8 @@ class HabitViewModel(
         quickStep: Double = 1.0,
         dailyTargetDecimal: Double? = null,
         isHidden: Boolean = false,
-        timeOfDay: String = com.example.data.local.HabitTimeOfDay.ANYTIME.name
+        timeOfDay: String = com.example.data.local.HabitTimeOfDay.ANYTIME.name,
+        scheduleStartEpochDay: Long? = null
     ) {
         viewModelScope.launch {
             repository.createHabit(
@@ -627,7 +656,8 @@ class HabitViewModel(
                 quickStep = quickStep,
                 dailyTargetDecimal = dailyTargetDecimal,
                 isHidden = isHidden,
-                timeOfDay = timeOfDay
+                timeOfDay = timeOfDay,
+                scheduleStartEpochDay = scheduleStartEpochDay
             )
             _snackbarEvents.emit(if (isHidden) "Hidden habit created" else "Habit created")
         }
@@ -1329,9 +1359,15 @@ class HabitViewModel(
 
     fun toggleTaskCompleted(taskId: Long) {
         viewModelScope.launch {
-            val done = repository.toggleTaskCompleted(taskId)
-            if (done == true) {
-                _snackbarEvents.emit("Task completed")
+            val result = repository.toggleTaskCompletedWithRecurrence(taskId) ?: return@launch
+            if (result.isCompleted) {
+                val nextDate = result.spawnedNextTask?.dueLocalDate()
+                if (nextDate != null) {
+                    val label = com.example.domain.PlanAndTasksDomain.formatShortDate(nextDate)
+                    _snackbarEvents.emit("Task completed · Next: $label")
+                } else {
+                    _snackbarEvents.emit("Task completed")
+                }
             }
         }
     }

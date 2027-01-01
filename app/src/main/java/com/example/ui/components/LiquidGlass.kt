@@ -97,6 +97,7 @@ class LiquidGlassBackdrop(val recordLayer: GraphicsLayer) {
     var sourcePositionInWindow by mutableStateOf(Offset.Zero)
     var hasRecordedContent by mutableStateOf(false)
     var scrollTick by mutableIntStateOf(0)
+    var parentBackdrop: LiquidGlassBackdrop? = null
 }
 
 @Composable
@@ -116,6 +117,7 @@ fun LiquidGlassBackdrop.bindToScroll(listState: LazyListState) {
             listState.firstVisibleItemIndex * 100_000 + listState.firstVisibleItemScrollOffset
         }.collect {
             scrollTick += 1
+            parentBackdrop?.let { it.scrollTick += 1 }
         }
     }
 }
@@ -127,6 +129,7 @@ fun LiquidGlassBackdrop.bindToGridScroll(gridState: LazyGridState) {
             gridState.firstVisibleItemIndex * 100_000 + gridState.firstVisibleItemScrollOffset
         }.collect {
             scrollTick += 1
+            parentBackdrop?.let { it.scrollTick += 1 }
         }
     }
 }

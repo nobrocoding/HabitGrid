@@ -15,6 +15,7 @@ import com.example.data.local.HabitEntity
 import com.example.data.local.HabitExceptionEntity
 import com.example.data.local.HabitLogEntity
 import com.example.data.local.HabitPolarity
+import com.example.data.local.QuitCleanStatus
 import com.example.data.local.HabitTimeOfDay
 import com.example.data.local.HabitWithLogs
 import com.example.data.local.PreferencesRepository
@@ -23,12 +24,16 @@ import com.example.data.local.SampleDataSeeder
 import com.example.data.local.ScheduleType
 import com.example.data.local.TaskEntity
 import com.example.data.local.TaskListEntity
+import com.example.data.local.TaskRepeatType
 import com.example.data.local.TrackingType
 import com.example.domain.ExceptionResolver
 import com.example.domain.HabitStackResolver
 import com.example.domain.StreakCalculator
+import com.example.domain.TaskRecurrence
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.time.Instant
@@ -39,6 +44,13 @@ import kotlin.math.roundToInt
 data class CoinRewardEvent(
     val habitName: String,
     val milestoneDays: Int
+)
+
+data class TaskToggleResult(
+    val isCompleted: Boolean,
+    val task: TaskEntity,
+    val spawnedNextTask: TaskEntity? = null,
+    val removedNextTaskIds: List<Long> = emptyList()
 )
 
 enum class ImportMode {
@@ -69,6 +81,7 @@ class HabitRepository(
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
+    private val taskToggleMutex = Mutex()
 
     val habitsWithLogs: Flow<List<HabitWithLogs>> = dao.observeHabitsWithLogs()
     val coinBalance: Flow<Int> = dao.observeCoinBalance()
@@ -120,18 +133,86 @@ class HabitRepository(
     }
 
     suspend fun toggleTaskCompleted(taskId: Long): Boolean? {
-        val existing = dao.getTaskById(taskId) ?: return null
+        return toggleTaskCompletedWithRecurrence(taskId)?.isCompleted
+    }
+
+    /**
+     * Atomically toggles a task's completion state and safely handles repeating task series:
+     * - Completing a repeating task keeps the current row marked complete inline and spawns
+     *   the next occurrence (unless end date or max occurrences is reached or one already exists).
+     * - Undoing (unchecking) removes any uncompleted auto-spawned next occurrence tied to the
+     *   same [TaskEntity.repeatSeriesId], preventing duplicates even on rapid double-taps.
+     */
+    suspend fun toggleTaskCompletedWithRecurrence(
+        taskId: Long,
+        today: LocalDate = LocalDate.now()
+    ): TaskToggleResult? = taskToggleMutex.withLock {
+        val existing = dao.getTaskById(taskId) ?: return@withLock null
         val now = System.currentTimeMillis()
         val next = !existing.isCompleted
-        dao.updateTask(
-            existing.copy(
-                isCompleted = next,
-                completedAtMillis = if (next) now else null,
+
+        if (next) {
+            val seriesId = if (existing.isRepeating) (existing.repeatSeriesId ?: existing.id) else existing.repeatSeriesId
+            val updatedTask = existing.copy(
+                isCompleted = true,
+                completedAtMillis = now,
+                updatedAtMillis = now,
+                repeatSeriesId = seriesId
+            )
+            dao.updateTask(updatedTask)
+
+            var spawned: TaskEntity? = null
+            if (updatedTask.isRepeating && seriesId != null) {
+                val existingUncompleted = dao.getUncompletedTasksInSeries(seriesId)
+                    .filter { it.id != updatedTask.id }
+                if (existingUncompleted.isEmpty()) {
+                    val candidate = TaskRecurrence.buildNextOccurrence(
+                        completedTask = updatedTask,
+                        seriesId = seriesId,
+                        today = today
+                    )
+                    if (candidate != null) {
+                        val newId = dao.insertTask(candidate)
+                        spawned = candidate.copy(id = newId)
+                    }
+                }
+            }
+            onDataMutated()
+            TaskToggleResult(
+                isCompleted = true,
+                task = updatedTask,
+                spawnedNextTask = spawned
+            )
+        } else {
+            val updatedTask = existing.copy(
+                isCompleted = false,
+                completedAtMillis = null,
                 updatedAtMillis = now
             )
-        )
-        onDataMutated()
-        return next
+            dao.updateTask(updatedTask)
+
+            val removedIds = mutableListOf<Long>()
+            val seriesId = existing.repeatSeriesId
+            if (existing.isRepeating && seriesId != null) {
+                val targetOccurrence = existing.repeatOccurrenceCount + 1
+                val uncompletedSiblings = dao.getUncompletedTasksInSeries(seriesId)
+                    .filter { it.id != existing.id && it.repeatOccurrenceCount == targetOccurrence }
+                uncompletedSiblings.forEach { removedIds.add(it.id) }
+                if (removedIds.isNotEmpty()) {
+                    dao.deleteSpawnedSeriesTasks(
+                        seriesId = seriesId,
+                        excludeTaskId = existing.id,
+                        targetOccurrenceCount = targetOccurrence
+                    )
+                }
+            }
+            onDataMutated()
+            TaskToggleResult(
+                isCompleted = false,
+                task = updatedTask,
+                removedNextTaskIds = removedIds
+            )
+        }
     }
 
     suspend fun softDeleteTask(taskId: Long) {
@@ -259,7 +340,8 @@ class HabitRepository(
         quickStep: Double = 1.0,
         dailyTargetDecimal: Double? = null,
         isHidden: Boolean = false,
-        timeOfDay: String = HabitTimeOfDay.ANYTIME.name
+        timeOfDay: String = HabitTimeOfDay.ANYTIME.name,
+        scheduleStartEpochDay: Long? = null
     ): Long {
         val nextSort = dao.getMaxSortOrder() + 1
         val safeDecimalTarget = if (trackingType == TrackingType.BINARY) null
@@ -276,9 +358,13 @@ class HabitRepository(
         val normalizedScheduleCount = when (scheduleType) {
             ScheduleType.TIMES_PER_WEEK -> scheduleTargetCount.coerceIn(1, 6)
             ScheduleType.TIMES_PER_MONTH -> scheduleTargetCount.coerceIn(1, 28)
-            ScheduleType.INTERVAL -> scheduleTargetCount.coerceIn(2, 30)
+            ScheduleType.INTERVAL -> scheduleTargetCount.coerceIn(2, 90)
             else -> scheduleTargetCount.coerceAtLeast(1)
         }
+        val todayEpoch = LocalDate.now().toEpochDay()
+        val normalizedStartEpoch = if (scheduleType == ScheduleType.INTERVAL) {
+            scheduleStartEpochDay ?: todayEpoch
+        } else scheduleStartEpochDay
         val validParentId = stackedAfterHabitId?.takeIf { candidateId ->
             dao.getHabitById(candidateId)?.let { !it.isArchived } == true
         }
@@ -306,7 +392,8 @@ class HabitRepository(
                 stackedAfterHabitId = validParentId,
                 quickStep = if (trackingType == TrackingType.BINARY) 1.0 else safeQuickStep,
                 dailyTargetDecimal = storedDecimalTarget,
-                timeOfDay = HabitTimeOfDay.fromName(timeOfDay).name
+                timeOfDay = HabitTimeOfDay.fromName(timeOfDay).name,
+                scheduleStartEpochDay = normalizedStartEpoch
             )
         )
         onDataMutated()
@@ -360,6 +447,15 @@ class HabitRepository(
         } else {
             null
         }
+        val normalizedScheduleCount = when (habit.scheduleType) {
+            ScheduleType.TIMES_PER_WEEK -> habit.scheduleTargetCount.coerceIn(1, 6)
+            ScheduleType.TIMES_PER_MONTH -> habit.scheduleTargetCount.coerceIn(1, 28)
+            ScheduleType.INTERVAL -> habit.scheduleTargetCount.coerceIn(2, 90)
+            else -> habit.scheduleTargetCount.coerceAtLeast(1)
+        }
+        val normalizedStartEpoch = if (habit.scheduleType == ScheduleType.INTERVAL) {
+            habit.scheduleStartEpochDay ?: habit.createdAtEpochDay
+        } else habit.scheduleStartEpochDay
         dao.updateHabit(
             habit.copy(
                 name = habit.name.trim(),
@@ -370,7 +466,9 @@ class HabitRepository(
                 unit = if (habit.trackingType == TrackingType.BINARY) "" else habit.unit.trim(),
                 reminderEnabled = habit.reminderEnabled && habit.scheduledHour != null && habit.scheduledMinute != null,
                 stackedAfterHabitId = safeParentId,
-                timeOfDay = HabitTimeOfDay.fromName(habit.timeOfDay).name
+                timeOfDay = HabitTimeOfDay.fromName(habit.timeOfDay).name,
+                scheduleTargetCount = normalizedScheduleCount,
+                scheduleStartEpochDay = normalizedStartEpoch
             )
         )
         onDataMutated()
@@ -438,8 +536,48 @@ class HabitRepository(
      * Toggles today's binary log. Returns a [CoinRewardEvent] if a new 30-day milestone coin was awarded.
      */
     suspend fun toggleBinaryDay(habitId: Long, epochDay: Long): CoinRewardEvent? {
+        val habit = dao.getHabitById(habitId)
         val existing = dao.getLogForDay(habitId, epochDay)
         val preservedNote = existing?.cleanNote()
+        if (habit?.isQuitHabit == true) {
+            val isExplicitlyClean = existing?.cleanStatus == QuitCleanStatus.CLEAN && existing.isRevived != true
+            if (isExplicitlyClean) {
+                if (preservedNote != null) {
+                    dao.upsertLog(
+                        HabitLogEntity(
+                            habitId = habitId,
+                            epochDay = epochDay,
+                            count = 0,
+                            isRevived = false,
+                            completedAtEpochMillis = null,
+                            decimalCount = null,
+                            note = preservedNote,
+                            cleanStatus = QuitCleanStatus.UNLOGGED
+                        )
+                    )
+                } else {
+                    dao.deleteLog(habitId, epochDay)
+                }
+                onDataMutated()
+                return null
+            } else {
+                dao.upsertLog(
+                    HabitLogEntity(
+                        habitId = habitId,
+                        epochDay = epochDay,
+                        count = 0,
+                        isRevived = false,
+                        completedAtEpochMillis = System.currentTimeMillis(),
+                        decimalCount = null,
+                        note = preservedNote,
+                        cleanStatus = QuitCleanStatus.CLEAN
+                    )
+                )
+                val reward = evaluateAndGrantMilestoneCoin(habitId)
+                onDataMutated()
+                return reward
+            }
+        }
         if ((existing?.count ?: 0) >= 1 && existing?.isRevived != true) {
             if (preservedNote != null) {
                 dao.upsertLog(
@@ -473,6 +611,67 @@ class HabitRepository(
             onDataMutated()
             return reward
         }
+    }
+
+    /**
+     * Explicitly sets the 3-level Quit clean status for [epochDay]:
+     * 0 = Unlogged, 1 = Slip, 2 = Partially Clean, 3 = Fully Clean.
+     */
+    suspend fun setQuitCleanStatus(
+        habitId: Long,
+        epochDay: Long,
+        cleanStatus: Int,
+        note: String? = null
+    ): CoinRewardEvent? {
+        val status = QuitCleanStatus.clamp(cleanStatus)
+        val existing = dao.getLogForDay(habitId, epochDay)
+        val habit = dao.getHabitById(habitId) ?: return null
+        val cleanedNote = if (note != null) {
+            note.trim().replace('\n', ' ').take(140).takeIf { it.isNotEmpty() }
+        } else {
+            existing?.cleanNote()
+        }
+        if (status == QuitCleanStatus.UNLOGGED) {
+            if (cleanedNote != null) {
+                dao.upsertLog(
+                    HabitLogEntity(
+                        habitId = habitId,
+                        epochDay = epochDay,
+                        count = 0,
+                        isRevived = false,
+                        completedAtEpochMillis = null,
+                        decimalCount = null,
+                        note = cleanedNote,
+                        cleanStatus = QuitCleanStatus.UNLOGGED
+                    )
+                )
+            } else {
+                dao.deleteLog(habitId, epochDay)
+            }
+            onDataMutated()
+            return null
+        }
+        val mappedCount = if (habit.trackingType == TrackingType.BINARY) {
+            if (status == QuitCleanStatus.SLIP) 1 else 0
+        } else {
+            existing?.count ?: 0
+        }
+        val mappedDecimal = if (habit.trackingType == TrackingType.BINARY) null else existing?.decimalCount
+        dao.upsertLog(
+            HabitLogEntity(
+                habitId = habitId,
+                epochDay = epochDay,
+                count = mappedCount,
+                isRevived = false,
+                completedAtEpochMillis = System.currentTimeMillis(),
+                decimalCount = mappedDecimal,
+                note = cleanedNote,
+                cleanStatus = status
+            )
+        )
+        val reward = if (status >= QuitCleanStatus.PARTIAL) evaluateAndGrantMilestoneCoin(habitId) else null
+        onDataMutated()
+        return reward
     }
 
     suspend fun markCompletedToday(habitId: Long, epochDay: Long = LocalDate.now().toEpochDay()): CoinRewardEvent? {
@@ -509,7 +708,22 @@ class HabitRepository(
         else ((value.coerceAtLeast(0.0)) * 10_000.0).roundToInt() / 10_000.0
         val existing = dao.getLogForDay(habitId, epochDay)
         val preservedNote = existing?.cleanNote()
-        if (safeValue <= 0.0001) {
+        val habit = dao.getHabitById(habitId)
+        val derivedCleanStatus = if (habit?.isQuitHabit == true) {
+            if (habit.trackingType == TrackingType.BINARY) {
+                if (safeValue >= 0.9999) QuitCleanStatus.SLIP else QuitCleanStatus.CLEAN
+            } else {
+                val limit = habit.effectiveDailyTarget()
+                when {
+                    safeValue <= limit + 0.0001 -> QuitCleanStatus.CLEAN
+                    safeValue <= limit * 1.5 + 0.0001 -> QuitCleanStatus.PARTIAL
+                    else -> QuitCleanStatus.SLIP
+                }
+            }
+        } else {
+            QuitCleanStatus.UNLOGGED
+        }
+        if (safeValue <= 0.0001 && habit?.isQuitHabit != true) {
             if (preservedNote != null) {
                 dao.upsertLog(
                     HabitLogEntity(
@@ -519,7 +733,8 @@ class HabitRepository(
                         isRevived = false,
                         completedAtEpochMillis = null,
                         decimalCount = null,
-                        note = preservedNote
+                        note = preservedNote,
+                        cleanStatus = QuitCleanStatus.UNLOGGED
                     )
                 )
             } else {
@@ -530,7 +745,7 @@ class HabitRepository(
         }
         val isWhole = abs(safeValue - safeValue.roundToInt().toDouble()) < 0.0001
         val legacyCount = if (safeValue > 0.0 && safeValue < 1.0) 1 else safeValue.roundToInt()
-        val storedDecimal = if (isWhole) null else safeValue
+        val storedDecimal = if (isWhole || safeValue <= 0.0) null else safeValue
         val timestamp = existing?.completedAtEpochMillis ?: System.currentTimeMillis()
         // Explicitly setting a real count clears isRevived so real effort replaces a revived marker,
         // while keeping any 1-line note attached to this date.
@@ -542,7 +757,8 @@ class HabitRepository(
                 isRevived = false,
                 completedAtEpochMillis = timestamp,
                 decimalCount = storedDecimal,
-                note = preservedNote
+                note = preservedNote,
+                cleanStatus = derivedCleanStatus
             )
         )
         val reward = evaluateAndGrantMilestoneCoin(habitId)
@@ -570,7 +786,7 @@ class HabitRepository(
                     note = cleaned
                 )
             )
-        } else if (cleaned == null && existing.effectiveCount() <= 0.0001 && !existing.isRevived) {
+        } else if (cleaned == null && existing.effectiveCount() <= 0.0001 && !existing.isRevived && existing.cleanStatus == QuitCleanStatus.UNLOGGED) {
             dao.deleteLog(habitId, epochDay)
         } else {
             dao.upsertLog(existing.copy(note = cleaned))
@@ -671,7 +887,7 @@ class HabitRepository(
             null
         }
         val payload = HabitBackupPayload(
-            version = 9,
+            version = 11,
             exportedAtIso = Instant.now().toString(),
             habits = habits.map { h ->
                 BackupHabit(
@@ -702,7 +918,8 @@ class HabitRepository(
                     dailyTargetDecimal = h.dailyTargetDecimal,
                     isHidden = h.isHidden,
                     reminderStyleOverride = h.reminderStyleOverride,
-                    timeOfDay = HabitTimeOfDay.fromName(h.timeOfDay).name
+                    timeOfDay = HabitTimeOfDay.fromName(h.timeOfDay).name,
+                    scheduleStartIsoDate = h.scheduleStartEpochDay?.let { LocalDate.ofEpochDay(it).toString() }
                 )
             },
             logs = logs.map { l ->
@@ -713,7 +930,8 @@ class HabitRepository(
                     isRevived = l.isRevived,
                     completedAtEpochMillis = l.completedAtEpochMillis,
                     decimalCount = l.decimalCount,
-                    note = l.cleanNote()
+                    note = l.cleanNote(),
+                    cleanStatus = QuitCleanStatus.clamp(l.cleanStatus)
                 )
             },
             coinTransactions = txs.map { tx ->
@@ -763,7 +981,14 @@ class HabitRepository(
                     updatedAtMillis = t.updatedAtMillis,
                     isHidden = t.isHidden,
                     reminderStyleOverride = t.reminderStyleOverride,
-                    colorArgb = t.colorArgb
+                    colorArgb = t.colorArgb,
+                    repeatType = TaskRepeatType.fromName(t.repeatType).name,
+                    repeatInterval = t.repeatInterval,
+                    repeatDaysMask = t.repeatDaysMask,
+                    repeatEndIsoDate = t.repeatEndEpochDay?.let { LocalDate.ofEpochDay(it).toString() },
+                    repeatMaxOccurrences = t.repeatMaxOccurrences,
+                    repeatOccurrenceCount = t.repeatOccurrenceCount,
+                    repeatSeriesId = t.repeatSeriesId
                 )
             },
             preferences = BackupPreferences(
@@ -880,13 +1105,15 @@ class HabitRepository(
                     dailyTargetDecimal = bh.dailyTargetDecimal?.takeIf { it > 0.0 },
                     isHidden = bh.isHidden,
                     reminderStyleOverride = bh.reminderStyleOverride,
-                    timeOfDay = HabitTimeOfDay.fromName(bh.timeOfDay).name
+                    timeOfDay = HabitTimeOfDay.fromName(bh.timeOfDay).name,
+                    scheduleStartEpochDay = bh.scheduleStartIsoDate?.let { runCatching { LocalDate.parse(it).toEpochDay() }.getOrNull() }
                 )
             }
             val incomingLogs = payload.logs.mapNotNull { bl ->
                 val effectiveVal = bl.decimalCount ?: bl.count.toDouble()
                 val cleanedNote = bl.note?.trim()?.replace('\n', ' ')?.take(140)?.takeIf { it.isNotEmpty() }
-                if (bl.habitId !in validHabitIds || (effectiveVal <= 0.0 && !bl.isRevived && cleanedNote == null)) return@mapNotNull null
+                val cleanedStatus = QuitCleanStatus.clamp(bl.cleanStatus)
+                if (bl.habitId !in validHabitIds || (effectiveVal <= 0.0 && !bl.isRevived && cleanedNote == null && cleanedStatus == QuitCleanStatus.UNLOGGED)) return@mapNotNull null
                 val epoch = runCatching { LocalDate.parse(bl.isoDate).toEpochDay() }.getOrNull()
                     ?: return@mapNotNull null
                 HabitLogEntity(
@@ -896,7 +1123,8 @@ class HabitRepository(
                     isRevived = bl.isRevived,
                     completedAtEpochMillis = bl.completedAtEpochMillis,
                     decimalCount = bl.decimalCount?.takeIf { it > 0.0 },
-                    note = cleanedNote
+                    note = cleanedNote,
+                    cleanStatus = cleanedStatus
                 )
             }
             val incomingTxs = payload.coinTransactions.mapNotNull { bt ->
@@ -961,7 +1189,14 @@ class HabitRepository(
                     updatedAtMillis = bt.updatedAtMillis,
                     isHidden = bt.isHidden,
                     reminderStyleOverride = bt.reminderStyleOverride,
-                    colorArgb = bt.colorArgb
+                    colorArgb = bt.colorArgb,
+                    repeatType = TaskRepeatType.fromName(bt.repeatType).name,
+                    repeatInterval = bt.repeatInterval.coerceIn(1, 90),
+                    repeatDaysMask = bt.repeatDaysMask and HabitEntity.ALL_DAYS_MASK,
+                    repeatEndEpochDay = bt.repeatEndIsoDate?.let { runCatching { LocalDate.parse(it).toEpochDay() }.getOrNull() },
+                    repeatMaxOccurrences = bt.repeatMaxOccurrences?.takeIf { it >= 1 },
+                    repeatOccurrenceCount = bt.repeatOccurrenceCount.coerceAtLeast(0),
+                    repeatSeriesId = bt.repeatSeriesId
                 )
             }
 
@@ -1039,11 +1274,14 @@ class HabitRepository(
                         logMap[key] = l.copy(habitId = mappedId)
                     } else {
                         val mergedNote = cur.cleanNote() ?: l.cleanNote()
-                        val preferIncoming = (cur.isRevived && !l.isRevived) || (l.effectiveCount() > cur.effectiveCount())
+                        val mergedStatus = maxOf(cur.cleanStatus, l.cleanStatus)
+                        val preferIncoming = (cur.isRevived && !l.isRevived) ||
+                            (l.cleanStatus > cur.cleanStatus) ||
+                            (l.effectiveCount() > cur.effectiveCount())
                         logMap[key] = if (preferIncoming) {
-                            l.copy(habitId = mappedId, note = l.cleanNote() ?: cur.cleanNote())
+                            l.copy(habitId = mappedId, note = l.cleanNote() ?: cur.cleanNote(), cleanStatus = mergedStatus)
                         } else {
-                            cur.copy(note = mergedNote)
+                            cur.copy(note = mergedNote, cleanStatus = mergedStatus)
                         }
                     }
                 }
@@ -1101,13 +1339,17 @@ class HabitRepository(
                     .map { Triple(it.title.trim().lowercase(), it.dueEpochDay, it.listId) }.toSet()
                 var nextTaskId = (existingTasks.maxOfOrNull { it.id } ?: 0L) + 1L
                 val taskIdMap = mutableMapOf<Long, Long>()
+                val seriesIdMap = mutableMapOf<Long, Long>()
                 for (t in incomingTasks) {
                     val mappedList = listIdMap[t.listId] ?: existingLists.firstOrNull()?.id ?: 1L
                     val key = Triple(t.title.trim().lowercase(), t.dueEpochDay, mappedList)
                     if (key !in existingTaskKeys) {
                         val newId = nextTaskId++
                         taskIdMap[t.id] = newId
-                        existingTasks.add(t.copy(id = newId, listId = mappedList))
+                        val mappedSeriesId = t.repeatSeriesId?.let { oldSeries ->
+                            seriesIdMap.getOrPut(oldSeries) { taskIdMap[oldSeries] ?: newId }
+                        }
+                        existingTasks.add(t.copy(id = newId, listId = mappedList, repeatSeriesId = mappedSeriesId))
                     }
                 }
 
