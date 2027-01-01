@@ -33,9 +33,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -50,6 +51,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -80,8 +82,12 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -712,181 +718,68 @@ private fun HabitAlarmScreen(
                 }
             }
 
-            // Bottom Cross / X Gesture Hub with dashed diagonal connectors
+            // Option A: Hero "Slide to Complete" frosted pill track + 3 equal frosted secondary pills
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .padding(bottom = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(276.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    // Subtle dashed diagonal connector lines radiating from center X to the 4 cards
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val center = Offset(size.width / 2f, size.height / 2f)
-                        val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 10f), 0f)
-                        val baseLineColor = if (highContrast) {
-                            scheme.outline.copy(alpha = 0.6f)
-                        } else if (isDark) {
-                            Color.White.copy(alpha = 0.14f)
-                        } else {
-                            scheme.onSurface.copy(alpha = 0.14f)
-                        }
-                        val targets = listOf(
-                            AlarmQuadrant.COMPLETE to Offset(size.width * 0.23f, size.height * 0.18f),
-                            AlarmQuadrant.REMIND_LATER to Offset(size.width * 0.77f, size.height * 0.18f),
-                            AlarmQuadrant.SNOOZE to Offset(size.width * 0.23f, size.height * 0.82f),
-                            AlarmQuadrant.SKIP_DAY to Offset(size.width * 0.77f, size.height * 0.82f)
-                        )
-                        targets.forEach { (quad, end) ->
-                            val isActive = activeQuadrant == quad
-                            drawLine(
-                                color = if (isActive) activeAccent.copy(alpha = 0.85f) else baseLineColor,
-                                start = center,
-                                end = end,
-                                strokeWidth = if (isActive) 2.5f else 1.5f,
-                                pathEffect = if (isActive) null else dash
-                            )
-                        }
-                    }
-
-                    Column(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(34.dp)
-                        ) {
-                            AlarmActionTile(
-                                icon = Icons.Rounded.Check,
-                                title = "Complete",
-                                subtitle = "Log & celebrate",
-                                accentColor = completeAccent,
-                                highlighted = activeQuadrant == AlarmQuadrant.COMPLETE,
-                                onClick = { triggerQuadrant(AlarmQuadrant.COMPLETE) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("alarm_action_complete")
-                            )
-                            AlarmActionTile(
-                                icon = Icons.Rounded.Schedule,
-                                title = "Remind later",
-                                subtitle = "In 30 min",
-                                accentColor = remindAccent,
-                                highlighted = activeQuadrant == AlarmQuadrant.REMIND_LATER,
-                                onClick = { triggerQuadrant(AlarmQuadrant.REMIND_LATER) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("alarm_action_remind_later")
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(34.dp)
-                        ) {
-                            AlarmActionTile(
-                                icon = Icons.Rounded.Notifications,
-                                title = "Snooze",
-                                subtitle = "10 min",
-                                accentColor = snoozeAccent,
-                                highlighted = activeQuadrant == AlarmQuadrant.SNOOZE,
-                                onClick = { triggerQuadrant(AlarmQuadrant.SNOOZE) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("alarm_action_snooze")
-                            )
-                            AlarmActionTile(
-                                icon = Icons.Rounded.Lock,
-                                title = "Skip day",
-                                subtitle = "Needs confirm",
-                                accentColor = skipAccent,
-                                highlighted = activeQuadrant == AlarmQuadrant.SKIP_DAY,
-                                onClick = { triggerQuadrant(AlarmQuadrant.SKIP_DAY) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("alarm_action_skip")
-                            )
-                        }
-                    }
-
-                    // Central draggable frosted X handle
-                    val handleBg by animateColorAsState(
-                        targetValue = when {
-                            activeQuadrant != null -> activeAccent
-                            highContrast -> scheme.surfaceContainerHighest
-                            isDark -> Color(0xFF23252B)
-                            else -> Color.White
-                        },
-                        label = "alarm_handle_bg"
-                    )
-                    val handleFg = when {
-                        activeQuadrant != null && (isDark || highContrast) -> Color.Black
-                        activeQuadrant != null -> Color.White
-                        else -> scheme.onSurface
-                    }
-                    Surface(
-                        shape = CircleShape,
-                        color = handleBg,
-                        contentColor = handleFg,
-                        border = BorderStroke(
-                            width = if (highContrast) 2.dp else 1.dp,
-                            color = if (activeQuadrant != null) activeAccent
-                            else if (isDark) Color.White.copy(alpha = 0.22f)
-                            else scheme.onSurface.copy(alpha = 0.14f)
-                        ),
-                        shadowElevation = if (highContrast) 0.dp else 10.dp,
-                        modifier = Modifier
-                            .offset { IntOffset(animatedOffset.x.roundToInt(), animatedOffset.y.roundToInt()) }
-                            .size(72.dp)
-                            .pointerInput(Unit) {
-                                detectDragGestures(
-                                    onDragStart = {
-                                        isDragging = true
-                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                    },
-                                    onDragEnd = {
-                                        val selected = activeQuadrant
-                                        isDragging = false
-                                        dragOffset = Offset.Zero
-                                        if (selected != null) triggerQuadrant(selected)
-                                    },
-                                    onDragCancel = {
-                                        isDragging = false
-                                        dragOffset = Offset.Zero
-                                    },
-                                    onDrag = { change, dragAmount ->
-                                        change.consume()
-                                        dragOffset = Offset(
-                                            x = (dragOffset.x + dragAmount.x).coerceIn(-maxDragPx, maxDragPx),
-                                            y = (dragOffset.y + dragAmount.y).coerceIn(-maxDragPx, maxDragPx)
-                                        )
-                                    }
-                                )
-                            }
-                            .testTag("alarm_center_x_handle")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Drag toward an alarm action",
-                                modifier = Modifier.size(30.dp)
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-                Text(
-                    text = "Drag X diagonally or tap any pill",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                    color = scheme.onSurfaceVariant.copy(alpha = if (highContrast) 1f else 0.78f)
+                SlideToCompleteTrack(
+                    accentColor = if (highContrast) scheme.primary else completeAccent,
+                    baseGlassFill = baseGlassFill,
+                    baseHairline = baseHairline,
+                    highContrast = highContrast,
+                    isDark = isDark || isOled,
+                    onComplete = { triggerQuadrant(AlarmQuadrant.COMPLETE) }
                 )
+
+                val laterLabel = if (defaultRemindLaterMinutes == 60) "1h" else "${defaultRemindLaterMinutes} min"
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SecondaryAlarmPill(
+                        title = "Later",
+                        subtitle = laterLabel,
+                        titleColor = if (isOled) Color.White else scheme.onSurface,
+                        subtitleColor = if (isOled) Color.White.copy(alpha = 0.65f) else scheme.onSurfaceVariant,
+                        fillColor = baseGlassFill,
+                        borderColor = baseHairline,
+                        highContrast = highContrast,
+                        onClick = { triggerQuadrant(AlarmQuadrant.REMIND_LATER) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("alarm_action_remind_later")
+                    )
+                    SecondaryAlarmPill(
+                        title = "Snooze",
+                        subtitle = "$defaultSnoozeMinutes min",
+                        titleColor = if (isOled) Color.White else scheme.onSurface,
+                        subtitleColor = if (isOled) Color.White.copy(alpha = 0.65f) else scheme.onSurfaceVariant,
+                        fillColor = baseGlassFill,
+                        borderColor = baseHairline,
+                        highContrast = highContrast,
+                        onClick = { triggerQuadrant(AlarmQuadrant.SNOOZE) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("alarm_action_snooze")
+                    )
+                    SecondaryAlarmPill(
+                        title = "Skip",
+                        subtitle = "Confirm",
+                        titleColor = skipAccent,
+                        subtitleColor = if (isOled) Color.White.copy(alpha = 0.65f) else scheme.onSurfaceVariant,
+                        fillColor = baseGlassFill,
+                        borderColor = if (highContrast) skipAccent.copy(alpha = 0.8f) else baseHairline,
+                        highContrast = highContrast,
+                        onClick = { triggerQuadrant(AlarmQuadrant.SKIP_DAY) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("alarm_action_skip")
+                    )
+                }
             }
         }
     }
@@ -944,7 +837,7 @@ private fun HabitAlarmScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    listOf(5, 10).forEach { mins ->
+                    listOf(5, 10, 15).forEach { mins ->
                         FilledTonalButton(
                             onClick = {
                                 showSnoozePicker = false
@@ -956,7 +849,7 @@ private fun HabitAlarmScreen(
                                 .height(48.dp)
                                 .testTag("snooze_delay_$mins")
                         ) {
-                            Text("$mins min")
+                            Text("${mins}m", maxLines = 1)
                         }
                     }
                 }
@@ -1002,81 +895,200 @@ private fun HabitAlarmScreen(
 }
 
 @Composable
-private fun AlarmActionTile(
-    icon: ImageVector,
+private fun SlideToCompleteTrack(
+    accentColor: Color,
+    baseGlassFill: Color,
+    baseHairline: Color,
+    highContrast: Boolean,
+    isDark: Boolean,
+    onComplete: () -> Unit
+) {
+    val view = LocalView.current
+    val scheme = MaterialTheme.colorScheme
+    val density = LocalDensity.current
+    val trackHeight = 68.dp
+    val thumbSize = 54.dp
+    val thumbPadding = 7.dp
+
+    var rawDragPx by remember { mutableStateOf(0f) }
+    var isDragging by remember { mutableStateOf(false) }
+    var firedHalfwayHaptic by remember { mutableStateOf(false) }
+    var completed by remember { mutableStateOf(false) }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(trackHeight)
+            .semantics {
+                customActions = listOf(
+                    CustomAccessibilityAction("Complete") {
+                        if (!completed) {
+                            completed = true
+                            onComplete()
+                        }
+                        true
+                    }
+                )
+            }
+            .testTag("alarm_action_complete")
+    ) {
+        val maxTravelPx = remember(maxWidth, density) {
+            with(density) { (maxWidth - thumbSize - thumbPadding * 2).coerceAtLeast(0.dp).toPx() }
+        }
+        val animatedDragPx by androidx.compose.animation.core.animateFloatAsState(
+            targetValue = if (isDragging || completed) rawDragPx else 0f,
+            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+            label = "slide_complete_offset"
+        )
+        val fraction = if (maxTravelPx > 0f) (animatedDragPx / maxTravelPx).coerceIn(0f, 1f) else 0f
+
+        Surface(
+            shape = CircleShape,
+            color = baseGlassFill,
+            border = BorderStroke(
+                width = if (highContrast) 1.5.dp else 1.dp,
+                color = if (fraction > 0.1f) accentColor.copy(alpha = (0.3f + fraction * 0.6f).coerceIn(0f, 1f)) else baseHairline
+            ),
+            shadowElevation = if (highContrast || isDark) 0.dp else 6.dp,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Subtle accent sweep fill inside the track as the user slides right
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth((fraction * 0.92f).coerceIn(0f, 1f))
+                        .height(trackHeight)
+                        .background(accentColor.copy(alpha = if (highContrast) 0.28f else 0.16f))
+                )
+
+                // Centered "Slide to Complete" label fading out smoothly as thumb crosses
+                Text(
+                    text = "Slide to Complete",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.2).sp
+                    ),
+                    color = if (isDark) Color.White else scheme.onSurface,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(start = 36.dp)
+                        .graphicsLayer {
+                            alpha = (1f - fraction * 1.45f).coerceIn(0f, 1f)
+                        }
+                )
+
+                // Left solid accent thumb handle with soft ambient glow
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = thumbPadding)
+                        .offset { IntOffset(animatedDragPx.roundToInt(), 0) }
+                        .size(thumbSize)
+                        .drawBehind {
+                            if (!highContrast) {
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(accentColor.copy(alpha = 0.45f), Color.Transparent),
+                                        radius = size.minDimension * 0.95f
+                                    ),
+                                    radius = size.minDimension * 0.95f
+                                )
+                            }
+                        }
+                        .clip(CircleShape)
+                        .background(accentColor)
+                        .pointerInput(maxTravelPx) {
+                            detectHorizontalDragGestures(
+                                onDragStart = {
+                                    isDragging = true
+                                    firedHalfwayHaptic = false
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                },
+                                onDragEnd = {
+                                    val ratio = if (maxTravelPx > 0f) rawDragPx / maxTravelPx else 0f
+                                    isDragging = false
+                                    if (ratio >= 0.82f && !completed) {
+                                        completed = true
+                                        rawDragPx = maxTravelPx
+                                        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                                        onComplete()
+                                    } else {
+                                        rawDragPx = 0f
+                                    }
+                                },
+                                onDragCancel = {
+                                    isDragging = false
+                                    rawDragPx = 0f
+                                },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    rawDragPx = (rawDragPx + dragAmount).coerceIn(0f, maxTravelPx)
+                                    val ratio = if (maxTravelPx > 0f) rawDragPx / maxTravelPx else 0f
+                                    if (!firedHalfwayHaptic && ratio >= 0.5f) {
+                                        firedHalfwayHaptic = true
+                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    }
+                                }
+                            )
+                        }
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = "Slide right to complete",
+                        tint = if (isDark) Color(0xFF06160D) else Color.White,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SecondaryAlarmPill(
     title: String,
     subtitle: String,
-    accentColor: Color,
-    highlighted: Boolean,
+    titleColor: Color,
+    subtitleColor: Color,
+    fillColor: Color,
+    borderColor: Color,
+    highContrast: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val highContrast = LocalHighContrast.current
-    val isDark = LocalIsDarkTheme.current
-    val scheme = MaterialTheme.colorScheme
-
-    // Calm neutral frosted card at rest; reveals subtle accent tint ONLY when dragged/active
-    val targetBg = when {
-        highlighted -> accentColor.copy(alpha = if (highContrast) 0.28f else if (isDark) 0.20f else 0.14f)
-        highContrast -> scheme.surfaceContainerHigh
-        isDark -> Color(0xFF16171B).copy(alpha = 0.92f)
-        else -> Color.White.copy(alpha = 0.92f)
-    }
-    val bg by animateColorAsState(targetValue = targetBg, label = "alarm_tile_bg")
-    val borderColor by animateColorAsState(
-        targetValue = when {
-            highlighted -> accentColor.copy(alpha = if (highContrast) 1f else 0.72f)
-            highContrast -> scheme.outline
-            isDark -> Color.White.copy(alpha = 0.12f)
-            else -> scheme.onSurface.copy(alpha = 0.08f)
-        },
-        label = "alarm_tile_border"
-    )
-
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = bg,
-        border = BorderStroke(
-            width = if (highlighted) 1.5.dp else if (highContrast) 1.5.dp else 0.75.dp,
-            color = borderColor
-        ),
-        shadowElevation = if (highContrast || isDark) 0.dp else if (highlighted) 8.dp else 2.dp,
+        color = fillColor,
+        border = BorderStroke(if (highContrast) 1.5.dp else 1.dp, borderColor),
         modifier = modifier
-            .height(92.dp)
-            .scale(if (highlighted) 1.04f else 1f)
+            .height(68.dp)
             .clip(RoundedCornerShape(22.dp))
             .clickable(onClick = onClick)
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = title,
-                tint = accentColor,
-                modifier = Modifier.size(20.dp)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = titleColor,
+                maxLines = 1
             )
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        lineHeight = 16.sp
-                    ),
-                    color = scheme.onSurface,
-                    maxLines = 2
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 14.sp),
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 2
-                )
-            }
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.Medium,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = subtitleColor,
+                maxLines = 1
+            )
         }
     }
 }
