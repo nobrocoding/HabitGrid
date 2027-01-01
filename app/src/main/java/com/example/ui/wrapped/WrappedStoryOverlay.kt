@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -1353,15 +1354,40 @@ private fun ArchetypeStorySlide(
 ) {
     val result = summary.archetype
     val persona = result.archetype
-    var beat by remember { mutableIntStateOf(0) }
+    val easeOut = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+    val density = LocalDensity.current
+    val slideOffsetPx = remember(density) { with(density) { 24.dp.toPx() } }
+
+    // GPU-only staggered entrance values — all elements stay permanently laid out (zero re-measure / jump)
+    val badgeAlpha = remember { Animatable(0f) }
+    val badgeScale = remember { Animatable(0.72f) }
+    val eyebrowProgress = remember { Animatable(0f) }
+    val titleProgress = remember { Animatable(0f) }
+    val descProgress = remember { Animatable(0f) }
+    val pillProgress = remember { Animatable(0f) }
 
     LaunchedEffect(isActive) {
         if (isActive) {
-            beat = 1
-            delay(130)
-            beat = 2
-            delay(170)
-            beat = 3
+            launch { badgeAlpha.animateTo(1f, tween(280, easing = easeOut)) }
+            launch {
+                badgeScale.animateTo(
+                    1f,
+                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+                )
+            }
+            launch { eyebrowProgress.animateTo(1f, tween(300, easing = easeOut)) }
+            launch {
+                delay(90)
+                titleProgress.animateTo(1f, tween(340, easing = easeOut))
+            }
+            launch {
+                delay(170)
+                descProgress.animateTo(1f, tween(340, easing = easeOut))
+            }
+            launch {
+                delay(250)
+                pillProgress.animateTo(1f, tween(340, easing = easeOut))
+            }
         }
     }
 
@@ -1383,133 +1409,132 @@ private fun ArchetypeStorySlide(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            AnimatedVisibility(
-                visible = beat >= 1,
-                enter = fadeIn(tween(280)) + scaleIn(
-                    initialScale = 0.45f,
-                    animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow)
-                )
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(152.dp)
-                        .clip(CircleShape)
-                        .then(
-                            if (!highContrast) {
-                                Modifier.drawWithCache {
-                                    val haloRadius = size.minDimension * 0.5f
-                                    val halo = Brush.radialGradient(
-                                        0.0f to backdrop.accentColor.copy(alpha = 0.42f),
-                                        0.56f to backdrop.accentColor.copy(alpha = 0.16f),
-                                        1.0f to Color.Transparent,
-                                        center = Offset(size.width / 2f, size.height / 2f),
-                                        radius = haloRadius
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(152.dp)
+                    .graphicsLayer {
+                        alpha = badgeAlpha.value
+                        scaleX = badgeScale.value
+                        scaleY = badgeScale.value
+                    }
+                    .then(
+                        if (!highContrast) {
+                            Modifier.drawWithCache {
+                                val haloRadius = size.minDimension * 0.5f
+                                val halo = Brush.radialGradient(
+                                    0.0f to backdrop.accentColor.copy(alpha = 0.42f),
+                                    0.56f to backdrop.accentColor.copy(alpha = 0.16f),
+                                    1.0f to Color.Transparent,
+                                    center = Offset(size.width / 2f, size.height / 2f),
+                                    radius = haloRadius
+                                )
+                                onDrawBehind {
+                                    drawCircle(
+                                        brush = halo,
+                                        radius = haloRadius,
+                                        center = Offset(size.width / 2f, size.height / 2f)
                                     )
-                                    onDrawBehind {
-                                        drawCircle(
-                                            brush = halo,
-                                            radius = haloRadius,
-                                            center = Offset(size.width / 2f, size.height / 2f)
-                                        )
-                                    }
                                 }
-                            } else Modifier
-                        )
+                            }
+                        } else Modifier
+                    )
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = storyGlassFill(highContrast, scheme),
+                    border = BorderStroke(
+                        width = if (highContrast) 1.5.dp else 1.dp,
+                        color = if (highContrast) scheme.outline else backdrop.accentColor.copy(alpha = 0.55f)
+                    ),
+                    modifier = Modifier
+                        .size(88.dp)
+                        .clip(CircleShape)
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = storyGlassFill(highContrast, scheme),
-                        border = BorderStroke(
-                            width = if (highContrast) 1.5.dp else 1.dp,
-                            color = if (highContrast) scheme.outline else backdrop.accentColor.copy(alpha = 0.55f)
-                        ),
-                        modifier = Modifier
-                            .size(88.dp)
-                            .clip(CircleShape)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = archetypeIcon(persona),
-                                contentDescription = persona.title,
-                                tint = if (highContrast) scheme.primary else backdrop.accentColor,
-                                modifier = Modifier.size(42.dp)
-                            )
-                        }
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = archetypeIcon(persona),
+                            contentDescription = persona.title,
+                            tint = if (highContrast) scheme.primary else backdrop.accentColor,
+                            modifier = Modifier.size(42.dp)
+                        )
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            AnimatedVisibility(
-                visible = beat >= 2,
-                enter = fadeIn(tween(340)) + slideInVertically(
-                    spring(dampingRatio = Spring.DampingRatioLowBouncy)
-                ) { 32 }
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = persona.badge,
-                        fontFamily = PlusJakartaSansFontFamily,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 11.sp,
-                        letterSpacing = 1.6.sp,
-                        color = backdrop.accentColor,
-                        maxLines = 1
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = persona.title,
-                        fontFamily = PlusJakartaSansFontFamily,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 38.sp,
-                        lineHeight = 42.sp,
-                        letterSpacing = (-1.3).sp,
-                        color = primaryInk,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = persona.badge,
+                    fontFamily = PlusJakartaSansFontFamily,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 11.sp,
+                    letterSpacing = 1.6.sp,
+                    color = backdrop.accentColor,
+                    maxLines = 1,
+                    modifier = Modifier.graphicsLayer {
+                        alpha = eyebrowProgress.value
+                        translationY = (1f - eyebrowProgress.value) * slideOffsetPx
+                    }
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = persona.title,
+                    fontFamily = PlusJakartaSansFontFamily,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 38.sp,
+                    lineHeight = 42.sp,
+                    letterSpacing = (-1.3).sp,
+                    color = primaryInk,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.graphicsLayer {
+                        alpha = titleProgress.value
+                        translationY = (1f - titleProgress.value) * slideOffsetPx
+                    }
+                )
             }
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            AnimatedVisibility(
-                visible = beat >= 3,
-                enter = fadeIn(tween(340)) + slideInVertically(
-                    spring(dampingRatio = Spring.DampingRatioMediumBouncy)
-                ) { 24 }
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = persona.description,
-                        fontFamily = PlusJakartaSansFontFamily,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 17.sp,
-                        lineHeight = 25.sp,
-                        color = mutedInk,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.widthIn(max = 290.dp)
-                    )
-                    Spacer(modifier = Modifier.height(22.dp))
-                    Surface(
-                        shape = CircleShape,
-                        color = storyGlassFill(highContrast, scheme),
-                        border = storyGlassBorder(highContrast, scheme)
-                    ) {
-                        Text(
-                            text = result.proofLabel,
-                            fontFamily = PlusJakartaSansFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            style = TextStyle(fontFeatureSettings = "tnum"),
-                            color = primaryInk,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
-                        )
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = persona.description,
+                    fontFamily = PlusJakartaSansFontFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 17.sp,
+                    lineHeight = 25.sp,
+                    color = mutedInk,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .widthIn(max = 290.dp)
+                        .graphicsLayer {
+                            alpha = descProgress.value
+                            translationY = (1f - descProgress.value) * slideOffsetPx
+                        }
+                )
+                Spacer(modifier = Modifier.height(22.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = storyGlassFill(highContrast, scheme),
+                    border = storyGlassBorder(highContrast, scheme),
+                    modifier = Modifier.graphicsLayer {
+                        alpha = pillProgress.value
+                        translationY = (1f - pillProgress.value) * slideOffsetPx
                     }
+                ) {
+                    Text(
+                        text = result.proofLabel,
+                        fontFamily = PlusJakartaSansFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        color = primaryInk,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                    )
                 }
             }
         }
