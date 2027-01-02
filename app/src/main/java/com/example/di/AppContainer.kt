@@ -25,9 +25,13 @@ class AppContainer private constructor(context: Context) {
             WidgetRefreshHelper.refreshAllWidgets(appContext)
             HabitQuickTileService.requestRefresh(appContext)
             runCatching {
+                val style = com.example.notifications.AlertDeliveryStyle.fromName(
+                    preferencesRepository.getPreferences().taskReminderStyleName
+                )
                 com.example.notifications.TaskReminderScheduler.syncAllTasks(
                     appContext,
-                    database.habitDao().getAllTasksIncludingDeleted()
+                    database.habitDao().getAllTasksIncludingDeleted(),
+                    globalStyle = style
                 )
             }
         }

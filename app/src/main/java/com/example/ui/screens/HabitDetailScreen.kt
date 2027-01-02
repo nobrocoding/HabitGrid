@@ -207,6 +207,8 @@ fun HabitDetailScreen(
         val targetValue = habit.effectiveDailyTarget()
         val stepValue = habit.effectiveQuickStep()
         val isDoneToday = StreakCalculator.isSatisfiedOnDate(habit, today, todayLog, today)
+        val isPausedToday = habit.isPausedOn(today, globalVacationEnabled, globalVacationSinceEpochDay)
+        val checkInEnabled = !habit.isArchived && !isPausedToday
         val totalLoggedVolume = remember(habitWithLogs.logs) {
             habitWithLogs.logs.filter { !it.isRevived }.sumOf { it.effectiveCount() }
         }
@@ -391,7 +393,73 @@ fun HabitDetailScreen(
 
                         Spacer(modifier = Modifier.height(16.dp))
 
-                        if (habit.trackingType == TrackingType.BINARY) {
+                        if (habit.isQuitHabit && habit.trackingType == TrackingType.BINARY) {
+                            val todayStatus = StreakCalculator.quitCleanStatusForDay(habit, todayLog)
+                            val isCleanToday = todayStatus == com.example.data.local.QuitCleanStatus.CLEAN
+                            val isPartialToday = todayStatus == com.example.data.local.QuitCleanStatus.PARTIAL
+                            val isSlipToday = todayStatus == com.example.data.local.QuitCleanStatus.SLIP
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        view.performHapticFeedback(
+                                            if (isCleanToday) HapticFeedbackConstants.CLOCK_TICK
+                                            else HapticFeedbackConstants.CONFIRM
+                                        )
+                                        onToggleBinaryToday(habit.id)
+                                    },
+                                    enabled = checkInEnabled,
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = when {
+                                            isCleanToday -> accent
+                                            isPartialToday -> accent.copy(alpha = 0.7f)
+                                            else -> MaterialTheme.colorScheme.primary
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(50.dp)
+                                        .testTag("detail_toggle_today")
+                                ) {
+                                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        when {
+                                            isCleanToday -> "Clean Today"
+                                            isPartialToday -> "Partially Clean"
+                                            isSlipToday -> "Restore Clean"
+                                            else -> "Mark Clean Today"
+                                        }
+                                    )
+                                }
+                                Surface(
+                                    onClick = {
+                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                        selectedEpochDay = today.toEpochDay()
+                                    },
+                                    enabled = checkInEnabled,
+                                    shape = CircleShape,
+                                    color = if (checkInEnabled) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f),
+                                    modifier = Modifier
+                                        .height(50.dp)
+                                        .testTag("detail_quit_options")
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 16.dp)
+                                    ) {
+                                        Text(
+                                            text = "Partial / Slip",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = if (checkInEnabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (habit.trackingType == TrackingType.BINARY) {
                             Button(
                                 onClick = {
                                     view.performHapticFeedback(
@@ -400,6 +468,7 @@ fun HabitDetailScreen(
                                     )
                                     onToggleBinaryToday(habit.id)
                                 },
+                                enabled = checkInEnabled,
                                 shape = CircleShape,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = if (isDoneToday) accent else MaterialTheme.colorScheme.primary
@@ -437,7 +506,7 @@ fun HabitDetailScreen(
                                                 onDecrementToday(habit.id)
                                             }
                                         },
-                                        enabled = todayValue > 0.0,
+                                        enabled = checkInEnabled && todayValue > 0.0,
                                         modifier = Modifier.testTag("detail_decrement_today")
                                     ) {
                                         Icon(Icons.Rounded.Remove, contentDescription = "Decrease by ${com.example.domain.UnitCatalog.formatValue(stepValue)}")
@@ -465,6 +534,7 @@ fun HabitDetailScreen(
                                             )
                                             onIncrementToday(habit.id)
                                         },
+                                        enabled = checkInEnabled,
                                         colors = IconButtonDefaults.filledTonalIconButtonColors(
                                             containerColor = accent.copy(alpha = 0.22f),
                                             contentColor = accent

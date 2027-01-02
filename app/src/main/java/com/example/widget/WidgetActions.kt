@@ -116,7 +116,9 @@ internal suspend fun performHabitCheckIn(
                     weekStartDay = prefs.weekStartDay.dayOfWeek,
                     globalVacationEnabled = prefs.vacationModeEnabled,
                     globalVacationSinceEpochDay = prefs.vacationSinceEpochDay,
-                    exceptions = repo.getAllExceptions()
+                    exceptions = repo.getAllExceptions(),
+                    leadMinutes = prefs.expiryLeadMinutes,
+                    globalStyle = com.example.notifications.AlertDeliveryStyle.fromName(prefs.expiryAlertStyleName)
                 )
             }
         }

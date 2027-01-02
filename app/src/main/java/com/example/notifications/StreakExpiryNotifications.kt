@@ -21,6 +21,7 @@ import com.example.data.local.HabitWithLogs
 import com.example.data.local.PreferencesRepository
 import com.example.domain.ExceptionResolver
 import com.example.domain.StreakCalculator
+import com.example.ui.screens.HabitAlarmActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -136,11 +137,16 @@ object StreakExpiryNotifications {
         weekStartDay: DayOfWeek = DayOfWeek.MONDAY,
         globalVacationEnabled: Boolean = false,
         globalVacationSinceEpochDay: Long? = null,
-        exceptions: List<HabitExceptionEntity> = emptyList()
+        exceptions: List<HabitExceptionEntity> = emptyList(),
+        leadMinutes: Int = ExpiryLeadTime.HOUR_1.minutes,
+        globalStyle: AlertDeliveryStyle = AlertDeliveryStyle.NOTIFICATION
     ) {
         val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
         val todayEpoch = today.toEpochDay()
-        val warningTime = today.atTime(23, 0)
+        val safeLeadMinutes = leadMinutes.coerceIn(15, 180)
+        val warningTime = today.plusDays(1)
+            .atStartOfDay()
+            .minusMinutes(safeLeadMinutes.toLong())
             .atZone(ZoneId.systemDefault())
             .toInstant()
             .toEpochMilli()
@@ -175,7 +181,7 @@ object StreakExpiryNotifications {
                 exceptions = exceptions
             )
 
-            val isMutedByOverride = habit.reminderStyleOverride.equals("MUTED", ignoreCase = true)
+            val effectiveStyle = resolveEffectiveAlertStyle(globalStyle, habit.reminderStyleOverride)
             val isDoneOrCheckedIn = if (habit.isQuitHabit) {
                 StreakCalculator.quitCleanStatusForDay(habit, logsMap[today.toEpochDay()]) != com.example.data.local.QuitCleanStatus.UNLOGGED
             } else {
@@ -184,7 +190,7 @@ object StreakExpiryNotifications {
             val shouldSchedule = enabled &&
                 !habit.isArchived &&
                 !habit.isHidden &&
-                !isMutedByOverride &&
+                effectiveStyle != AlertDeliveryStyle.OFF &&
                 !isPaused &&
                 !isException &&
                 isDue &&
@@ -243,12 +249,39 @@ object StreakExpiryNotifications {
         context: Context,
         habitId: Long,
         habitName: String,
-        isQuitHabit: Boolean = false
+        isQuitHabit: Boolean = false,
+        leadMinutes: Int = ExpiryLeadTime.HOUR_1.minutes,
+        alertStyle: AlertDeliveryStyle = AlertDeliveryStyle.NOTIFICATION,
+        iconKey: String = "local_fire_department",
+        colorArgb: Long = 0xFF2E7D52L,
+        streak: Int = 0
     ) {
+        if (alertStyle == AlertDeliveryStyle.OFF) return
         if (!hasNotificationPermission(context)) return
         ensureChannel(context)
 
-        val openIntent = Intent(context, MainActivity::class.java).apply {
+        val leadLabel = when (leadMinutes) {
+            60 -> "1 hour"
+            120 -> "2 hours"
+            else -> "${leadMinutes.coerceIn(15, 180)} min"
+        }
+
+        val useAlarm = alertStyle == AlertDeliveryStyle.ALARM
+        val attachFullScreen = useAlarm && HabitReminderScheduler.canUseFullScreenIntent(context)
+        val alarmIntent = if (useAlarm) {
+            HabitAlarmActivity.createIntent(
+                context = context,
+                habitId = habitId,
+                habitName = habitName,
+                iconKey = iconKey,
+                colorArgb = colorArgb,
+                streak = streak,
+                scheduledLabel = "$leadLabel left",
+                isPreview = false
+            )
+        } else null
+
+        val openIntent = alarmIntent ?: Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(MainActivity.EXTRA_OPEN_HABIT_ID, habitId)
         }
@@ -259,21 +292,28 @@ object StreakExpiryNotifications {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val title = if (isQuitHabit) "Check in: $habitName" else "1 hour left for $habitName"
+        val title = if (isQuitHabit) "Check in: $habitName" else "$leadLabel left for $habitName"
         val message = if (isQuitHabit) {
-            "1 hour left today — check in on your clean streak for $habitName."
+            "$leadLabel left today — check in on your clean streak for $habitName."
         } else {
-            "Hey, your streak is about to expire! If you don't complete $habitName in the next 1 hour, you'll lose your habit and the streak will get destroyed."
+            "Hey, your streak is about to expire! If you don't complete $habitName in the next $leadLabel, you'll lose your habit and the streak will get destroyed."
         }
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(title)
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(if (attachFullScreen) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_REMINDER)
+            .setPriority(if (attachFullScreen) NotificationCompat.PRIORITY_MAX else if (useAlarm) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+            .setOngoing(attachFullScreen)
             .setAutoCancel(true)
             .setContentIntent(contentIntent)
-            .build()
+
+        if (attachFullScreen) {
+            builder.setFullScreenIntent(contentIntent, true)
+        }
+
+        val notification = builder.build()
 
         val notificationId = (habitId.toInt() and 0x7FFFFFFF) + 1000
         runCatching {
@@ -296,7 +336,12 @@ class StreakExpiryReceiver : BroadcastReceiver() {
 
                 val dao = AppDatabase.getInstance(context).habitDao()
                 val hwl = dao.getHabitWithLogs(habitId) ?: return@launch
-                if (hwl.habit.isArchived || hwl.habit.isHidden || hwl.habit.reminderStyleOverride.equals("MUTED", ignoreCase = true)) return@launch
+                val globalStyle = AlertDeliveryStyle.fromName(prefs.expiryAlertStyleName)
+                val effectiveStyle = resolveEffectiveAlertStyle(globalStyle, hwl.habit.reminderStyleOverride)
+                if (hwl.habit.isArchived || hwl.habit.isHidden || effectiveStyle == AlertDeliveryStyle.OFF) {
+                    StreakExpiryNotifications.cancelForHabit(context, habitId)
+                    return@launch
+                }
 
                 val today = LocalDateTime.now().toLocalDate()
                 val exceptionsList = dao.getAllExceptions()
@@ -333,12 +378,38 @@ class StreakExpiryReceiver : BroadcastReceiver() {
                     exceptions = exceptionsList
                 )
                 if (!doneToday && streak > 0) {
+                    val habitName = hwl.habit.name.ifBlank { fallbackName }
                     StreakExpiryNotifications.postWarningNotification(
                         context = context,
                         habitId = habitId,
-                        habitName = hwl.habit.name.ifBlank { fallbackName },
-                        isQuitHabit = hwl.habit.isQuitHabit
+                        habitName = habitName,
+                        isQuitHabit = hwl.habit.isQuitHabit,
+                        leadMinutes = prefs.expiryLeadMinutes,
+                        alertStyle = effectiveStyle,
+                        iconKey = hwl.habit.iconKey,
+                        colorArgb = hwl.habit.colorArgb,
+                        streak = streak
                     )
+                    if (effectiveStyle == AlertDeliveryStyle.ALARM && HabitReminderScheduler.canUseFullScreenIntent(context)) {
+                        val leadLabel = when (prefs.expiryLeadMinutes) {
+                            60 -> "1 hour"
+                            120 -> "2 hours"
+                            else -> "${prefs.expiryLeadMinutes.coerceIn(15, 180)} min"
+                        }
+                        runCatching {
+                            val launch = HabitAlarmActivity.createIntent(
+                                context = context,
+                                habitId = habitId,
+                                habitName = habitName,
+                                iconKey = hwl.habit.iconKey,
+                                colorArgb = hwl.habit.colorArgb,
+                                streak = streak,
+                                scheduledLabel = "$leadLabel left",
+                                isPreview = false
+                            )
+                            context.startActivity(launch)
+                        }
+                    }
                 }
             } finally {
                 pendingResult.finish()

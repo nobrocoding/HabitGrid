@@ -89,7 +89,8 @@ object HabitReminderScheduler {
         context: Context,
         habitsWithLogs: List<HabitWithLogs>,
         globalVacationEnabled: Boolean = false,
-        weekStartDay: java.time.DayOfWeek = java.time.DayOfWeek.MONDAY
+        weekStartDay: java.time.DayOfWeek = java.time.DayOfWeek.MONDAY,
+        globalStyle: AlertDeliveryStyle = AlertDeliveryStyle.ALARM
     ) {
         ensureChannel(context)
         val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
@@ -102,10 +103,13 @@ object HabitReminderScheduler {
             val pi = buildBroadcastPendingIntent(context, habit.id, isSnooze = false, reqCode)
 
             val isPaused = habit.isCurrentlyPaused(today, globalVacationEnabled)
-            val isMutedByOverride = habit.reminderStyleOverride.equals("MUTED", ignoreCase = true)
-            val shouldSchedule = !habit.isArchived && !habit.isHidden && !isMutedByOverride && !isPaused && habit.reminderEnabled && habit.hasScheduledTime
+            val effectiveStyle = resolveEffectiveAlertStyle(globalStyle, habit.reminderStyleOverride)
+            val shouldSchedule = !habit.isArchived && !habit.isHidden &&
+                effectiveStyle != AlertDeliveryStyle.OFF &&
+                !isPaused && habit.reminderEnabled && habit.hasScheduledTime
             if (!shouldSchedule) {
                 alarmManager.cancel(pi)
+                NotificationManagerCompat.from(context).cancel(reqCode)
                 continue
             }
 
@@ -175,10 +179,16 @@ object HabitReminderScheduler {
         )
     }
 
+    internal fun canUseFullScreenIntent(context: Context): Boolean {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
+            (context.getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() == true)
+    }
+
     fun postFullScreenAlarmNotification(
         context: Context,
         habit: HabitEntity,
-        currentStreak: Int
+        currentStreak: Int,
+        useFullScreenAlarm: Boolean = true
     ) {
         ensureChannel(context)
         val alarmIntent = HabitAlarmActivity.createIntent(
@@ -197,8 +207,9 @@ object HabitReminderScheduler {
             alarmIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val attachFullScreen = useFullScreenAlarm && canUseFullScreenIntent(context)
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(habit.name)
             .setContentText(
@@ -209,14 +220,18 @@ object HabitReminderScheduler {
                     else -> "Time for your scheduled habit."
                 }
             )
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(if (attachFullScreen) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_REMINDER)
+            .setPriority(if (attachFullScreen) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setOngoing(true)
+            .setOngoing(attachFullScreen)
             .setAutoCancel(true)
             .setContentIntent(fullScreenPi)
-            .setFullScreenIntent(fullScreenPi, true)
-            .build()
+
+        if (attachFullScreen) {
+            builder.setFullScreenIntent(fullScreenPi, true)
+        }
+
+        val notification = builder.build()
 
         runCatching {
             if (StreakExpiryNotifications.hasNotificationPermission(context)) {
@@ -245,10 +260,15 @@ class HabitAlarmReceiver : BroadcastReceiver() {
             try {
                 val dao = AppDatabase.getInstance(context).habitDao()
                 val hwl = dao.getHabitWithLogs(habitId) ?: return@launch
-                if (hwl.habit.isArchived || hwl.habit.isHidden || hwl.habit.reminderStyleOverride.equals("MUTED", ignoreCase = true)) return@launch
+                val prefs = PreferencesRepository(context).getPreferences()
+                val globalStyle = AlertDeliveryStyle.fromName(prefs.habitReminderStyleName)
+                val effectiveStyle = resolveEffectiveAlertStyle(globalStyle, hwl.habit.reminderStyleOverride)
+                if (hwl.habit.isArchived || hwl.habit.isHidden || effectiveStyle == AlertDeliveryStyle.OFF) {
+                    HabitReminderScheduler.cancelReminder(context, habitId)
+                    return@launch
+                }
 
                 val today = LocalDate.now()
-                val prefs = PreferencesRepository(context).getPreferences()
                 val exceptionsList = dao.getAllExceptions()
                 val logsMap = StreakCalculator.logEntitiesByEpochDay(hwl.logs)
 
@@ -257,7 +277,8 @@ class HabitAlarmReceiver : BroadcastReceiver() {
                     context = context,
                     habitsWithLogs = listOf(hwl),
                     globalVacationEnabled = prefs.vacationModeEnabled,
-                    weekStartDay = prefs.weekStartDay.dayOfWeek
+                    weekStartDay = prefs.weekStartDay.dayOfWeek,
+                    globalStyle = globalStyle
                 )
 
                 if (hwl.habit.isPausedOn(today, prefs.vacationModeEnabled, prefs.vacationSinceEpochDay) ||
@@ -293,20 +314,28 @@ class HabitAlarmReceiver : BroadcastReceiver() {
                 )
 
                 if (!doneToday) {
-                    HabitReminderScheduler.postFullScreenAlarmNotification(context, hwl.habit, streak)
-                    // Attempt direct launch for immediate call-style alarm presentation when permitted
-                    runCatching {
-                        val launch = HabitAlarmActivity.createIntent(
-                            context = context,
-                            habitId = hwl.habit.id,
-                            habitName = hwl.habit.name,
-                            iconKey = hwl.habit.iconKey,
-                            colorArgb = hwl.habit.colorArgb,
-                            streak = streak,
-                            scheduledLabel = hwl.habit.formattedScheduledTime() ?: "Now",
-                            isPreview = false
-                        )
-                        context.startActivity(launch)
+                    val useAlarm = effectiveStyle == AlertDeliveryStyle.ALARM
+                    HabitReminderScheduler.postFullScreenAlarmNotification(
+                        context = context,
+                        habit = hwl.habit,
+                        currentStreak = streak,
+                        useFullScreenAlarm = useAlarm
+                    )
+                    // Attempt direct launch only for ALARM style when full-screen intent is permitted
+                    if (useAlarm && HabitReminderScheduler.canUseFullScreenIntent(context)) {
+                        runCatching {
+                            val launch = HabitAlarmActivity.createIntent(
+                                context = context,
+                                habitId = hwl.habit.id,
+                                habitName = hwl.habit.name,
+                                iconKey = hwl.habit.iconKey,
+                                colorArgb = hwl.habit.colorArgb,
+                                streak = streak,
+                                scheduledLabel = hwl.habit.formattedScheduledTime() ?: "Now",
+                                isPreview = false
+                            )
+                            context.startActivity(launch)
+                        }
                     }
                 }
             } finally {

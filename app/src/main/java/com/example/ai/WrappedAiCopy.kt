@@ -134,30 +134,36 @@ object WrappedAiCopyGenerator {
                         doOutput = true
                         setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                     }
-                    val body = buildJsonObject {
-                        put("contents", buildJsonArray {
-                            add(buildJsonObject {
-                                put("parts", buildJsonArray {
-                                    add(buildJsonObject { put("text", prompt) })
+                    try {
+                        val body = buildJsonObject {
+                            put("contents", buildJsonArray {
+                                add(buildJsonObject {
+                                    put("parts", buildJsonArray {
+                                        add(buildJsonObject { put("text", prompt) })
+                                    })
                                 })
                             })
-                        })
-                        put("generationConfig", buildJsonObject {
-                            put("temperature", 0.75)
-                            put("maxOutputTokens", 360)
-                        })
-                    }.toString()
-                    OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
-                    val code = conn.responseCode
-                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                    val raw = stream?.let {
-                        BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { r -> r.readText() }
-                    }.orEmpty()
-                    conn.disconnect()
-                    code to raw
+                            put("generationConfig", buildJsonObject {
+                                put("temperature", 0.75)
+                                put("maxOutputTokens", 360)
+                            })
+                        }.toString()
+                        OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
+                        val code = conn.responseCode
+                        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                        val raw = stream?.let {
+                            BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { r -> r.readText() }
+                        }.orEmpty()
+                        code to raw
+                    } finally {
+                        conn.disconnect()
+                    }
                 }.getOrNull() ?: continue
 
                 val (code, rawResponse) = attempt
+                if (code == 400 || code == 401 || code == 403) {
+                    return@withContext null
+                }
                 if (code == 429) {
                     // Quota hit -> try next free-tier candidate model if Smart Switching is enabled
                     continue

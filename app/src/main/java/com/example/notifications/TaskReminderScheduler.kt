@@ -13,7 +13,9 @@ import androidx.core.app.NotificationManagerCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.data.local.AppDatabase
+import com.example.data.local.PreferencesRepository
 import com.example.data.local.TaskEntity
+import com.example.ui.screens.HabitAlarmActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -44,14 +46,18 @@ object TaskReminderScheduler {
 
     private fun requestCodeFor(taskId: Long): Int = REQUEST_BASE + (taskId.toInt() and 0x7FFF)
 
-    fun syncTaskReminder(context: Context, task: TaskEntity) {
+    fun syncTaskReminder(
+        context: Context,
+        task: TaskEntity,
+        globalStyle: AlertDeliveryStyle = AlertDeliveryStyle.NOTIFICATION
+    ) {
         val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
         val pi = buildPendingIntent(context, task.id)
-        val isMuted = task.reminderStyleOverride.equals("MUTED", ignoreCase = true)
+        val effectiveStyle = resolveEffectiveAlertStyle(globalStyle, task.reminderStyleOverride)
         val dueDate = task.dueLocalDate()
         val dueMinutes = task.dueMinutes
         val shouldSchedule = !task.isDeleted && !task.isCompleted && !task.isHidden &&
-            !isMuted && dueDate != null && dueMinutes != null
+            effectiveStyle != AlertDeliveryStyle.OFF && dueDate != null && dueMinutes != null
 
         if (!shouldSchedule) {
             runCatching {
@@ -96,8 +102,12 @@ object TaskReminderScheduler {
         }
     }
 
-    fun syncAllTasks(context: Context, tasks: List<TaskEntity>) {
-        tasks.forEach { syncTaskReminder(context, it) }
+    fun syncAllTasks(
+        context: Context,
+        tasks: List<TaskEntity>,
+        globalStyle: AlertDeliveryStyle = AlertDeliveryStyle.NOTIFICATION
+    ) {
+        tasks.forEach { syncTaskReminder(context, it, globalStyle) }
     }
 
     private fun buildPendingIntent(context: Context, taskId: Long): PendingIntent {
@@ -112,18 +122,14 @@ object TaskReminderScheduler {
         )
     }
 
-    fun postTaskNotification(context: Context, task: TaskEntity) {
+    fun postTaskNotification(
+        context: Context,
+        task: TaskEntity,
+        alertStyle: AlertDeliveryStyle = AlertDeliveryStyle.NOTIFICATION
+    ) {
+        if (alertStyle == AlertDeliveryStyle.OFF) return
         if (!StreakExpiryNotifications.hasNotificationPermission(context)) return
         ensureChannel(context)
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-        }
-        val contentPi = PendingIntent.getActivity(
-            context,
-            requestCodeFor(task.id),
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
         val subtitle = buildString {
             task.formattedDueTime()?.let { append(it) }
             task.repeatBadgeLabel()?.let { badge ->
@@ -132,15 +138,46 @@ object TaskReminderScheduler {
             }
         }.ifBlank { "Scheduled task due now." }
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val useAlarm = alertStyle == AlertDeliveryStyle.ALARM
+        val attachFullScreen = useAlarm && HabitReminderScheduler.canUseFullScreenIntent(context)
+        val openIntent = if (useAlarm) {
+            HabitAlarmActivity.createIntent(
+                context = context,
+                habitId = 0L,
+                habitName = task.title,
+                iconKey = "task_alt",
+                colorArgb = 0xFF2E7D52L,
+                streak = 0,
+                scheduledLabel = subtitle,
+                isPreview = false
+            )
+        } else {
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+        }
+        val contentPi = PendingIntent.getActivity(
+            context,
+            requestCodeFor(task.id),
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(task.title)
             .setContentText(subtitle)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setPriority(if (attachFullScreen) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_HIGH)
+            .setCategory(if (attachFullScreen) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_REMINDER)
+            .setOngoing(attachFullScreen)
             .setAutoCancel(true)
             .setContentIntent(contentPi)
-            .build()
+
+        if (attachFullScreen) {
+            builder.setFullScreenIntent(contentPi, true)
+        }
+
+        val notification = builder.build()
 
         runCatching {
             NotificationManagerCompat.from(context).notify(requestCodeFor(task.id), notification)
@@ -157,9 +194,42 @@ class TaskReminderReceiver : BroadcastReceiver() {
             try {
                 val dao = AppDatabase.getInstance(context).habitDao()
                 val task = dao.getTaskById(taskId) ?: return@launch
-                if (task.isDeleted || task.isCompleted || task.isHidden) return@launch
-                if (task.reminderStyleOverride.equals("MUTED", ignoreCase = true)) return@launch
-                TaskReminderScheduler.postTaskNotification(context, task)
+                if (task.isDeleted || task.isCompleted || task.isHidden) {
+                    TaskReminderScheduler.cancelTaskReminder(context, taskId)
+                    return@launch
+                }
+                val prefs = PreferencesRepository(context).getPreferences()
+                val effectiveStyle = resolveEffectiveAlertStyle(
+                    AlertDeliveryStyle.fromName(prefs.taskReminderStyleName),
+                    task.reminderStyleOverride
+                )
+                if (effectiveStyle == AlertDeliveryStyle.OFF) {
+                    TaskReminderScheduler.cancelTaskReminder(context, taskId)
+                    return@launch
+                }
+                TaskReminderScheduler.postTaskNotification(context, task, effectiveStyle)
+                if (effectiveStyle == AlertDeliveryStyle.ALARM && HabitReminderScheduler.canUseFullScreenIntent(context)) {
+                    val subtitle = buildString {
+                        task.formattedDueTime()?.let { append(it) }
+                        task.repeatBadgeLabel()?.let { badge ->
+                            if (isNotEmpty()) append(" · ")
+                            append("Repeats $badge")
+                        }
+                    }.ifBlank { "Scheduled task due now." }
+                    runCatching {
+                        val launch = HabitAlarmActivity.createIntent(
+                            context = context,
+                            habitId = 0L,
+                            habitName = task.title,
+                            iconKey = "task_alt",
+                            colorArgb = 0xFF2E7D52L,
+                            streak = 0,
+                            scheduledLabel = subtitle,
+                            isPreview = false
+                        )
+                        context.startActivity(launch)
+                    }
+                }
             } finally {
                 pendingResult.finish()
             }

@@ -127,7 +127,9 @@ class HabitQuickTileService : TileService() {
                     weekStartDay = prefs.weekStartDay.dayOfWeek,
                     globalVacationEnabled = prefs.vacationModeEnabled,
                     globalVacationSinceEpochDay = prefs.vacationSinceEpochDay,
-                    exceptions = exceptions
+                    exceptions = exceptions,
+                    leadMinutes = prefs.expiryLeadMinutes,
+                    globalStyle = com.example.notifications.AlertDeliveryStyle.fromName(prefs.expiryAlertStyleName)
                 )
             }
         }

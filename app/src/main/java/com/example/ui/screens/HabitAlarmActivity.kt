@@ -344,18 +344,20 @@ class HabitAlarmActivity : ComponentActivity() {
         }
 
         fun launchPreview(context: Context, habit: HabitEntity, streak: Int) {
-            context.startActivity(
-                createIntent(
-                    context = context,
-                    habitId = habit.id,
-                    habitName = habit.name,
-                    iconKey = habit.iconKey,
-                    colorArgb = habit.colorArgb,
-                    streak = streak,
-                    scheduledLabel = habit.formattedScheduledTime() ?: "07:00 AM",
-                    isPreview = true
+            runCatching {
+                context.startActivity(
+                    createIntent(
+                        context = context,
+                        habitId = habit.id,
+                        habitName = habit.name,
+                        iconKey = habit.iconKey,
+                        colorArgb = habit.colorArgb,
+                        streak = streak,
+                        scheduledLabel = habit.formattedScheduledTime() ?: "07:00 AM",
+                        isPreview = true
+                    )
                 )
-            )
+            }
         }
     }
 }

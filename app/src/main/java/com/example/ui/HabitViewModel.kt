@@ -501,7 +501,7 @@ class HabitViewModel(
     private suspend fun emitUpNextIfAny(completedHabit: HabitEntity) {
         val today = _today.value
         val prefs = preferencesRepository.getPreferences()
-        val allHabits = repository.getAllHabits()
+        val allHabits = repository.getAllHabits().filter { !it.isHidden }
         val logsByHabitId = dashboardState.value.allHabits.associate { it.habit.id to it.logs }.toMutableMap()
         // Ensure freshly updated habit log is accurate
         repository.getHabitWithLogs(completedHabit.id)?.let { logsByHabitId[it.habit.id] = it.logs }
@@ -531,7 +531,7 @@ class HabitViewModel(
     private suspend fun checkAllCompletedCelebration(wasAllDoneBefore: Boolean) {
         val today = _today.value
         val prefs = preferencesRepository.getPreferences()
-        val active = repository.getAllHabits().filter { !it.isArchived }
+        val active = repository.getAllHabits().filter { !it.isArchived && !it.isHidden }
         if (active.isEmpty() || wasAllDoneBefore || lastCompletedAllDate == today) return
         val todayEpoch = today.toEpochDay()
         val exceptionsList = repository.getAllExceptions()
@@ -812,7 +812,19 @@ class HabitViewModel(
             runCatching {
                 val file = DailyHistoryLogger.logFile(ctx)
                 if (file.exists()) {
-                    MotivationEngine.compactTailPattern(file.readLines(Charsets.UTF_8))
+                    val hiddenNames = repository.getAllHabits()
+                        .filter { it.isHidden }
+                        .mapNotNull { h ->
+                            DailyHistoryLogger.sanitizeHabitName(h.name)
+                                .takeIf { it.isNotEmpty() }
+                                ?.lowercase()
+                        }
+                        .toSet()
+                    val visibleLines = file.readLines(Charsets.UTF_8).filterNot { line ->
+                        val habitName = line.split("|").getOrNull(2)?.trim()?.lowercase()
+                        habitName != null && habitName in hiddenNames
+                    }
+                    MotivationEngine.compactTailPattern(visibleLines)
                 } else null
             }.getOrNull()
         }
@@ -1271,7 +1283,19 @@ class HabitViewModel(
 
     fun setHabitHidden(habitId: Long, hidden: Boolean) {
         viewModelScope.launch {
+            val habitName = if (hidden) {
+                runCatching { repository.getHabitWithLogs(habitId)?.habit?.name }.getOrNull()
+            } else null
             repository.setHabitHidden(habitId, hidden)
+            if (hidden) {
+                appContextRef?.let { ctx ->
+                    if (!habitName.isNullOrBlank()) {
+                        runCatching { DailyHistoryLogger.scrubHabitFromLog(ctx, habitName) }
+                    }
+                    com.example.notifications.HabitReminderScheduler.cancelReminder(ctx, habitId)
+                    com.example.notifications.StreakExpiryNotifications.cancelForHabit(ctx, habitId)
+                }
+            }
             _snackbarEvents.emit(if (hidden) "Moved to Private Vault" else "Restored to Habits")
         }
     }
@@ -1279,6 +1303,11 @@ class HabitViewModel(
     fun setTaskHidden(taskId: Long, hidden: Boolean) {
         viewModelScope.launch {
             repository.setTaskHidden(taskId, hidden)
+            if (hidden) {
+                appContextRef?.let { ctx ->
+                    com.example.notifications.TaskReminderScheduler.cancelTaskReminder(ctx, taskId)
+                }
+            }
             _snackbarEvents.emit(if (hidden) "Moved to Private Vault" else "Restored to Tasks")
         }
     }

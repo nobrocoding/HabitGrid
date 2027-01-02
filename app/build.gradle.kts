@@ -17,8 +17,8 @@ android {
     applicationId = "com.aistudio.habitgrid.mrxqpv"
     minSdk = 26
     targetSdk = 37
-    versionCode = 2
-    versionName = "1.1-alpha"
+    versionCode = 3
+    versionName = "v1.2-beta"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

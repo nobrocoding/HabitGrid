@@ -30,15 +30,20 @@ abstract class BaseHabitGridWidgetReceiver : GlanceAppWidgetReceiver() {
 
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
         super.onDeleted(context, appWidgetIds)
+        val pending = goAsync()
         val prefs = PreferencesRepository(context)
         CoroutineScope(Dispatchers.IO).launch {
-            runCatching {
-                appWidgetIds.forEach { widgetId ->
-                    prefs.removeWidgetHabitId(widgetId)
+            try {
+                runCatching {
+                    appWidgetIds.forEach { widgetId ->
+                        prefs.removeWidgetHabitId(widgetId)
+                    }
+                    if (!WidgetRefreshHelper.hasAnyPlacedWidgets(context)) {
+                        WidgetMidnightScheduler.cancel(context)
+                    }
                 }
-                if (!WidgetRefreshHelper.hasAnyPlacedWidgets(context)) {
-                    WidgetMidnightScheduler.cancel(context)
-                }
+            } finally {
+                pending.finish()
             }
         }
     }

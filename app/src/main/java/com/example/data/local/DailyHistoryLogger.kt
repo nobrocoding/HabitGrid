@@ -73,6 +73,9 @@ object DailyHistoryLogger {
             .format(completionTimeFormatter)
     }
 
+    fun sanitizeHabitName(name: String): String =
+        name.replace("|", "/").replace("\n", " ").trim()
+
     /**
      * Produces one compact plain-text line for a finished day:
      * `YYYY-MM-DD | Mon | Habit Name | status | value/target [unit] | hh:mm AM/PM`
@@ -85,7 +88,7 @@ object DailyHistoryLogger {
         zoneId: ZoneId = ZoneId.systemDefault()
     ): String {
         val dayOfWeekShort = date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.US)
-        val safeName = habit.name.replace("|", "/").replace("\n", " ").trim()
+        val safeName = sanitizeHabitName(habit.name)
         val status = resolveStatus(habit, date, log, exceptions)
         val target = StreakCalculator.effectiveTargetDecimal(habit)
         val value = log?.effectiveCount() ?: 0.0
@@ -94,6 +97,32 @@ object DailyHistoryLogger {
         val noteText = log?.cleanNote()?.replace("|", "/")?.take(140)
         val baseLine = "$date | $dayOfWeekShort | $safeName | $status | $progress | $timeLabel"
         return if (noteText != null) "$baseLine | note: $noteText" else baseLine
+    }
+
+    /**
+     * Removes any existing daily log lines belonging to [habitName] from the plaintext log file.
+     * Called when a habit is moved into the Private Vault.
+     */
+    suspend fun scrubHabitFromLog(
+        context: Context,
+        habitName: String
+    ) = withContext(Dispatchers.IO) {
+        writeMutex.withLock {
+            runCatching {
+                val safeName = sanitizeHabitName(habitName)
+                if (safeName.isEmpty()) return@withLock
+                val file = logFile(context.applicationContext)
+                if (!file.exists()) return@withLock
+                val original = file.readLines(Charsets.UTF_8)
+                val filtered = original.filterNot { line ->
+                    line.split("|").getOrNull(2)?.trim().equals(safeName, ignoreCase = true)
+                }
+                if (filtered.size != original.size) {
+                    val content = if (filtered.isEmpty()) "" else filtered.joinToString("\n") + "\n"
+                    file.writeText(content, Charsets.UTF_8)
+                }
+            }
+        }
     }
 
     /**
@@ -120,7 +149,7 @@ object DailyHistoryLogger {
                 if (startEpoch > yesterdayEpoch) return@withLock
 
                 val dao = AppDatabase.getInstance(appContext).habitDao()
-                val activeHabits = dao.getAllHabits().filter { !it.isArchived }
+                val activeHabits = dao.getAllHabits().filter { !it.isArchived && !it.isHidden }
                 if (activeHabits.isEmpty()) {
                     prefsRepo.setLastDailyLogEpochDay(yesterdayEpoch)
                     return@withLock

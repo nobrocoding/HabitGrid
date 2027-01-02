@@ -176,7 +176,7 @@ fun DashboardScreen(
     val context = LocalContext.current
     val hapticSettings = LocalHapticSettings.current
     val reorderScope = rememberCoroutineScope()
-    val canReorder = uiState.filter != HabitFilter.ARCHIVED
+    val canReorder = uiState.filter == HabitFilter.ACTIVE || uiState.filter == HabitFilter.ALL
 
     var orderedHabits by remember { mutableStateOf(uiState.filteredHabits) }
     var draggedHabitId by remember { mutableStateOf<Long?>(null) }

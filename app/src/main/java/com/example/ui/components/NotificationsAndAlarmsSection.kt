@@ -848,5 +848,5 @@ private fun launchPreviewAlarm(
         isPreview = true,
         previewLabel = previewLabel
     )
-    context.startActivity(intent)
+    runCatching { context.startActivity(intent) }
 }

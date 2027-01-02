@@ -335,12 +335,14 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
-            // Sync 1-hour expiry local alarms whenever habits, date, vacation mode, exceptions, week start, or notification toggle changes.
+            // Sync expiry local alarms whenever habits, date, vacation mode, exceptions, week start, notification toggle, lead time, or style changes.
             LaunchedEffect(
                 dashboardState.allHabits,
                 dashboardState.exceptions,
                 dashboardState.today,
                 preferences.expiryNotificationsEnabled,
+                preferences.expiryLeadMinutes,
+                preferences.expiryAlertStyleName,
                 preferences.weekStartDay,
                 preferences.vacationModeEnabled,
                 preferences.vacationSinceEpochDay
@@ -353,23 +355,35 @@ class MainActivity : FragmentActivity() {
                     weekStartDay = preferences.weekStartDay.dayOfWeek,
                     globalVacationEnabled = preferences.vacationModeEnabled,
                     globalVacationSinceEpochDay = preferences.vacationSinceEpochDay,
-                    exceptions = dashboardState.exceptions
+                    exceptions = dashboardState.exceptions,
+                    leadMinutes = preferences.expiryLeadMinutes,
+                    globalStyle = com.example.notifications.AlertDeliveryStyle.fromName(preferences.expiryAlertStyleName)
                 )
             }
 
-            // Sync scheduled full-screen habit reminder alarms whenever habits, vacation mode, or week start change.
-            LaunchedEffect(dashboardState.allHabits, preferences.vacationModeEnabled, preferences.weekStartDay) {
+            // Sync scheduled habit reminder alarms whenever habits, vacation mode, week start, or style change.
+            LaunchedEffect(
+                dashboardState.allHabits,
+                preferences.vacationModeEnabled,
+                preferences.weekStartDay,
+                preferences.habitReminderStyleName
+            ) {
                 HabitReminderScheduler.syncHabitReminders(
                     context = applicationContext,
                     habitsWithLogs = dashboardState.allHabits,
                     globalVacationEnabled = preferences.vacationModeEnabled,
-                    weekStartDay = preferences.weekStartDay.dayOfWeek
+                    weekStartDay = preferences.weekStartDay.dayOfWeek,
+                    globalStyle = com.example.notifications.AlertDeliveryStyle.fromName(preferences.habitReminderStyleName)
                 )
             }
 
-            // Sync task reminders (including repeating task occurrences) whenever tasks update.
-            LaunchedEffect(tasks) {
-                com.example.notifications.TaskReminderScheduler.syncAllTasks(applicationContext, tasks)
+            // Sync task reminders (including repeating task occurrences) whenever tasks or task alert style update.
+            LaunchedEffect(tasks, preferences.taskReminderStyleName) {
+                com.example.notifications.TaskReminderScheduler.syncAllTasks(
+                    context = applicationContext,
+                    tasks = tasks,
+                    globalStyle = com.example.notifications.AlertDeliveryStyle.fromName(preferences.taskReminderStyleName)
+                )
             }
 
             val hapticSettings = remember(preferences) { preferences.toHapticSettings() }

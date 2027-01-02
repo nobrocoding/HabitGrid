@@ -733,7 +733,7 @@ fun MonthlyCalendarHeatmap(
         }
     }
 
-    val monthStats = remember(habit, countsByEpochDay, revivedEpochDays, monthStartEpoch, elapsedDays, globalVacationEnabled, globalVacationSinceEpochDay, exceptions) {
+    val monthStats = remember(habit, countsByEpochDay, revivedEpochDays, cleanStatusByEpochDay, monthStartEpoch, elapsedDays, globalVacationEnabled, globalVacationSinceEpochDay, exceptions) {
         var completed = 0
         var possible = 0
         var revived = 0
@@ -745,8 +745,15 @@ fun MonthlyCalendarHeatmap(
             totalLogged += count
             val isRevived = epoch in revivedEpochDays
             if (isRevived) revived++
-            val pseudoLog = if (count > 0 || isRevived) {
-                com.example.data.local.HabitLogEntity(habit.id, epoch, count, isRevived)
+            val cleanStatus = cleanStatusByEpochDay[epoch] ?: 0
+            val pseudoLog = if (count > 0 || isRevived || cleanStatus > 0) {
+                com.example.data.local.HabitLogEntity(
+                    habitId = habit.id,
+                    epochDay = epoch,
+                    count = count,
+                    isRevived = isRevived,
+                    cleanStatus = cleanStatus
+                )
             } else null
             val state = StreakCalculator.tileStateForDate(
                 habit = habit,

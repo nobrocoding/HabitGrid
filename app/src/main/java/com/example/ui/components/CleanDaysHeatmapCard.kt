@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -28,6 +29,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -92,7 +94,13 @@ fun CleanDaysHeatmapCard(
     val visibleQuitHabits = remember(quitHabitsWithLogs) {
         quitHabitsWithLogs.filter { it.habit.isQuitHabit && !it.habit.isArchived && !it.habit.isHidden }
     }
-    var selectedHabitId by remember(visibleQuitHabits) { mutableStateOf<Long?>(null) }
+    val visibleHabitIds = remember(visibleQuitHabits) { visibleQuitHabits.map { it.habit.id } }
+    var selectedHabitId by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(visibleHabitIds) {
+        if (selectedHabitId != null && selectedHabitId !in visibleHabitIds) {
+            selectedHabitId = null
+        }
+    }
     var tappedEpochDay by remember { mutableStateOf<Long?>(null) }
 
     val scopedHabits = remember(visibleQuitHabits, selectedHabitId) {
@@ -201,7 +209,7 @@ fun CleanDaysHeatmapCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 CleanSummaryPill(
-                    label = "Longest clean",
+                    label = "Longest logged",
                     value = "${summary.longestCleanStreak}d",
                     modifier = Modifier.weight(1f)
                 )
@@ -211,7 +219,7 @@ fun CleanDaysHeatmapCard(
                     modifier = Modifier.weight(1f)
                 )
                 CleanSummaryPill(
-                    label = "Current",
+                    label = "Logged streak",
                     value = "${summary.currentCleanStreak}d",
                     modifier = Modifier.weight(1f)
                 )
@@ -536,6 +544,31 @@ fun CleanDaysHeatmapCard(
                                     placeholder = { Text("1-line note (optional)") },
                                     singleLine = true,
                                     shape = RoundedCornerShape(12.dp),
+                                    trailingIcon = if (onSaveDayNote != null) {
+                                        {
+                                            val savedNote = log?.cleanNote().orEmpty()
+                                            val normalized = rowNote.trim().replace('\n', ' ').take(140)
+                                            if (normalized != savedNote) {
+                                                IconButton(
+                                                    onClick = {
+                                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                        onSaveDayNote.invoke(
+                                                            hwl.habit.id,
+                                                            activeDay,
+                                                            normalized.takeIf { it.isNotEmpty() }
+                                                        )
+                                                    },
+                                                    modifier = Modifier.testTag("clean_day_save_note_${hwl.habit.id}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Check,
+                                                        contentDescription = "Save note",
+                                                        tint = rowAccent
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    } else null,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             }
