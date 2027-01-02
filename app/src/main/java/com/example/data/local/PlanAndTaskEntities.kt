@@ -3,11 +3,37 @@ package com.example.data.local
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+private val taskSubtaskJson = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = true
+}
+
+@Serializable
+data class TaskSubtask(
+    val id: String,
+    val title: String,
+    val isCompleted: Boolean = false
+)
+
+fun encodeTaskSubtasks(subtasks: List<TaskSubtask>): String =
+    if (subtasks.isEmpty()) "[]" else runCatching {
+        taskSubtaskJson.encodeToString(subtasks)
+    }.getOrDefault("[]")
+
+fun decodeTaskSubtasks(raw: String?): List<TaskSubtask> {
+    if (raw.isNullOrBlank() || raw == "[]") return emptyList()
+    return runCatching {
+        taskSubtaskJson.decodeFromString<List<TaskSubtask>>(raw)
+    }.getOrDefault(emptyList())
+}
 
 @Serializable
 enum class TaskRepeatType(val label: String, val shortLabel: String) {
@@ -79,13 +105,32 @@ data class TaskEntity(
     /** Zero-based occurrence index / count completed in this repeating series. */
     val repeatOccurrenceCount: Int = 0,
     /** Links occurrences generated in the same repeating task series for safe undo. */
-    val repeatSeriesId: Long? = null
+    val repeatSeriesId: Long? = null,
+    /** JSON-encoded list of follow-up [TaskSubtask] items required to complete this task. */
+    val subtasksJson: String = "[]"
 ) {
     fun dueLocalDate(): LocalDate? = dueEpochDay?.let { LocalDate.ofEpochDay(it) }
 
     fun formattedDueTime(): String? = dueMinutes?.let { formatTaskMinutes(it) }
 
     fun parsedRepeatType(): TaskRepeatType = TaskRepeatType.fromName(repeatType)
+
+    fun parsedSubtasks(): List<TaskSubtask> = decodeTaskSubtasks(subtasksJson)
+
+    val hasSubtasks: Boolean
+        get() = parsedSubtasks().isNotEmpty()
+
+    val completedSubtaskCount: Int
+        get() = parsedSubtasks().count { it.isCompleted }
+
+    val remainingSubtaskCount: Int
+        get() = parsedSubtasks().count { !it.isCompleted }
+
+    val allSubtasksCompleted: Boolean
+        get() {
+            val list = parsedSubtasks()
+            return list.isEmpty() || list.all { it.isCompleted }
+        }
 
     val isRepeating: Boolean
         get() = parsedRepeatType() != TaskRepeatType.NONE

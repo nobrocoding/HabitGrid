@@ -40,6 +40,14 @@ object StreakExpiryNotifications {
     const val PREVIEW_HABIT_NOTIFICATION_ID = 90_002
     const val PREVIEW_TASK_NOTIFICATION_ID = 90_003
 
+    enum class PreviewPostResult {
+        POSTED,
+        PERMISSION_DENIED,
+        APP_NOTIFICATIONS_DISABLED,
+        CHANNEL_DISABLED,
+        FAILED
+    }
+
     fun hasNotificationPermission(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(
@@ -49,6 +57,21 @@ object StreakExpiryNotifications {
         } else {
             NotificationManagerCompat.from(context).areNotificationsEnabled()
         }
+    }
+
+    fun areAppNotificationsEnabled(context: Context): Boolean =
+        runCatching { NotificationManagerCompat.from(context).areNotificationsEnabled() }.getOrDefault(false)
+
+    fun isPreviewChannelBlocked(context: Context): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        val channel = manager.getNotificationChannel(PREVIEW_CHANNEL_ID) ?: return false
+        return channel.importance == NotificationManager.IMPORTANCE_NONE
+    }
+
+    fun isPreviewChannelHeadsUp(context: Context): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return true
+        val channel = manager.getNotificationChannel(PREVIEW_CHANNEL_ID) ?: return true
+        return channel.importance >= NotificationManager.IMPORTANCE_HIGH
     }
 
     fun ensureChannel(context: Context) {
@@ -61,7 +84,7 @@ object StreakExpiryNotifications {
                 "Streak Expiry Warnings",
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "Alerts 1 hour before a habit's daily streak expires."
+                description = "Alerts before a habit's daily streak expires."
             }
             manager.createNotificationChannel(channel)
         }
@@ -78,6 +101,8 @@ object StreakExpiryNotifications {
             ).apply {
                 description = "Safe live previews triggered from Settings."
                 lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+                enableVibration(true)
+                enableLights(true)
             }
             manager.createNotificationChannel(channel)
         }
@@ -92,9 +117,19 @@ object StreakExpiryNotifications {
         notificationId: Int,
         title: String,
         body: String
-    ): Boolean {
-        if (!hasNotificationPermission(context)) return false
+    ): Boolean = postPreviewNotificationDetailed(context, notificationId, title, body) == PreviewPostResult.POSTED
+
+    fun postPreviewNotificationDetailed(
+        context: Context,
+        notificationId: Int,
+        title: String,
+        body: String
+    ): PreviewPostResult {
+        if (!hasNotificationPermission(context)) return PreviewPostResult.PERMISSION_DENIED
+        if (!areAppNotificationsEnabled(context)) return PreviewPostResult.APP_NOTIFICATIONS_DISABLED
         ensurePreviewChannel(context)
+        if (isPreviewChannelBlocked(context)) return PreviewPostResult.CHANNEL_DISABLED
+
         val safeId = notificationId.coerceAtLeast(90_000)
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
@@ -108,21 +143,29 @@ object StreakExpiryNotifications {
         )
 
         val notification = NotificationCompat.Builder(context, PREVIEW_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setSmallIcon(R.drawable.ic_qs_habitgrid)
             .setContentTitle("[PREVIEW] $title")
             .setContentText(body)
             .setSubText("Preview")
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setWhen(System.currentTimeMillis())
+            .setShowWhen(true)
+            .setOnlyAlertOnce(false)
             .setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(contentIntent)
             .build()
 
         return runCatching {
-            NotificationManagerCompat.from(context).notify(safeId, notification)
-            true
-        }.getOrDefault(false)
+            val nm = NotificationManagerCompat.from(context)
+            // Cancel any previous preview with the same ID so Android pops a fresh heads-up alert every time
+            nm.cancel(safeId)
+            nm.notify(safeId, notification)
+            PreviewPostResult.POSTED
+        }.getOrDefault(PreviewPostResult.FAILED)
     }
 
     /**

@@ -4,6 +4,7 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -17,8 +18,10 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -64,6 +67,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +75,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -91,6 +98,8 @@ import com.example.ui.theme.LocalHighContrast
 import com.example.ui.theme.MotionTokens
 import com.example.ui.theme.pressBounce
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -235,6 +244,8 @@ fun HabitCard(
     val view = LocalView.current
     val context = androidx.compose.ui.platform.LocalContext.current
     val hapticSettings = com.example.haptics.LocalHapticSettings.current
+    val density = LocalDensity.current
+    val swipeScope = rememberCoroutineScope()
 
     var selectedTileEpoch by remember(habit.id) { mutableStateOf<Long?>(null) }
 
@@ -304,10 +315,197 @@ fun HabitCard(
                     .padding(16.dp)
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                    val headerSwipeOffset = remember(habit.id) { Animatable(0f) }
+                    val headerThresholdPx = with(density) { 64.dp.toPx() }
+                    val headerMaxSwipePx = with(density) { 96.dp.toPx() }
+                    var headerCrossed by remember(habit.id) { mutableStateOf(false) }
+                    val canSwipeRight = !habit.isArchived && !isPausedToday
+                    val isCountableDec = habit.trackingType != TrackingType.BINARY && todayValue > 0.0 && !habit.isArchived && !isPausedToday
+                    val isQuitLogSwipe = habit.isQuitHabit && habit.trackingType == TrackingType.BINARY && !habit.isArchived && !isPausedToday
+                    val isExplicitCleanState = habit.isQuitHabit && habit.trackingType == TrackingType.BINARY &&
+                        todayCleanStatus == com.example.data.local.QuitCleanStatus.CLEAN
+                    val headerProgress = (abs(headerSwipeOffset.value) / headerThresholdPx).coerceIn(0f, 1f)
+                    val swipingRight = headerSwipeOffset.value > 2f
+                    val swipingLeft = headerSwipeOffset.value < -2f
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
                     ) {
+                        if (swipingRight || swipingLeft) {
+                            val revealBg = when {
+                                swipingRight -> accent.copy(alpha = 0.14f + 0.16f * headerProgress)
+                                isCountableDec -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f + 0.65f * headerProgress)
+                                else -> MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.45f + 0.55f * headerProgress)
+                            }
+                            val revealTint = when {
+                                swipingRight -> accent
+                                isCountableDec -> MaterialTheme.colorScheme.onSecondaryContainer
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .background(revealBg)
+                                    .padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = if (swipingRight) Arrangement.Start else Arrangement.End
+                            ) {
+                                val iconScale = 0.80f + 0.24f * headerProgress
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier.graphicsLayer {
+                                        scaleX = iconScale
+                                        scaleY = iconScale
+                                        alpha = (0.35f + 0.65f * headerProgress).coerceIn(0f, 1f)
+                                    }
+                                ) {
+                                    if (swipingRight) {
+                                        Icon(
+                                            imageVector = when {
+                                                habit.isQuitHabit && habit.trackingType == TrackingType.BINARY -> Icons.Rounded.Shield
+                                                habit.trackingType != TrackingType.BINARY -> Icons.Rounded.Add
+                                                else -> Icons.Rounded.Check
+                                            },
+                                            contentDescription = null,
+                                            tint = revealTint,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = when {
+                                                habit.isQuitHabit && habit.trackingType == TrackingType.BINARY ->
+                                                    if (isExplicitCleanState) "Undo" else "Clean"
+                                                habit.trackingType != TrackingType.BINARY ->
+                                                    "+${UnitCatalog.formatValue(todayStep)}"
+                                                isDoneToday -> "Undo"
+                                                else -> "Done"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = revealTint
+                                        )
+                                    } else {
+                                        Text(
+                                            text = when {
+                                                isCountableDec -> "-${UnitCatalog.formatValue(todayStep)}"
+                                                isQuitLogSwipe -> "Status"
+                                                else -> "Details"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = revealTint
+                                        )
+                                        Icon(
+                                            imageVector = if (isCountableDec) Icons.Rounded.Remove else Icons.Rounded.Edit,
+                                            contentDescription = null,
+                                            tint = revealTint,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer { translationX = headerSwipeOffset.value }
+                                .background(cardColor)
+                                .pointerInput(habit.id, canSwipeRight, isCountableDec, isQuitLogSwipe, isDoneToday, isExplicitCleanState, todayValue, todayStep, todayTarget) {
+                                    var dragTotal = 0f
+                                    detectHorizontalDragGestures(
+                                        onDragStart = {
+                                            dragTotal = headerSwipeOffset.value
+                                            headerCrossed = false
+                                        },
+                                        onDragEnd = {
+                                            val settled = dragTotal
+                                            headerCrossed = false
+                                            dragTotal = 0f
+                                            when {
+                                                canSwipeRight && settled >= headerThresholdPx -> {
+                                                    bounceTrigger = true
+                                                    if (habit.isQuitHabit && habit.trackingType == TrackingType.BINARY) {
+                                                        com.example.haptics.HapticsEngine.playHabitCheck(
+                                                            context = context,
+                                                            view = view,
+                                                            isCompleting = !isExplicitCleanState,
+                                                            settings = hapticSettings
+                                                        )
+                                                        onToggleBinaryToday()
+                                                    } else if (habit.trackingType == TrackingType.BINARY) {
+                                                        com.example.haptics.HapticsEngine.playHabitCheck(
+                                                            context = context,
+                                                            view = view,
+                                                            isCompleting = !isDoneToday,
+                                                            settings = hapticSettings
+                                                        )
+                                                        onToggleBinaryToday()
+                                                    } else {
+                                                        com.example.haptics.HapticsEngine.playHabitStep(
+                                                            context = context,
+                                                            view = view,
+                                                            hitTarget = !habit.isQuitHabit && todayValue + todayStep + 0.0001 >= todayTarget,
+                                                            settings = hapticSettings
+                                                        )
+                                                        onIncrementToday()
+                                                    }
+                                                }
+                                                settled <= -headerThresholdPx -> {
+                                                    when {
+                                                        isCountableDec -> {
+                                                            bounceTrigger = true
+                                                            com.example.haptics.HapticsEngine.playHabitStep(
+                                                                context = context,
+                                                                view = view,
+                                                                hitTarget = false,
+                                                                settings = hapticSettings
+                                                            )
+                                                            onDecrementToday()
+                                                        }
+                                                        isQuitLogSwipe -> onEditTileDate(todayEpoch)
+                                                        else -> onHeaderClick()
+                                                    }
+                                                }
+                                            }
+                                            swipeScope.launch {
+                                                headerSwipeOffset.animateTo(0f, MotionTokens.bouncyFloat)
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            dragTotal = 0f
+                                            headerCrossed = false
+                                            swipeScope.launch {
+                                                headerSwipeOffset.animateTo(0f, MotionTokens.bouncyFloat)
+                                            }
+                                        },
+                                        onHorizontalDrag = { change, dragAmount ->
+                                            val candidate = dragTotal + dragAmount
+                                            if (candidate > 0f && !canSwipeRight) return@detectHorizontalDragGestures
+                                            change.consume()
+                                            dragTotal = if (abs(candidate) > headerThresholdPx) {
+                                                val sign = if (candidate >= 0f) 1f else -1f
+                                                val extra = abs(candidate) - headerThresholdPx
+                                                sign * (headerThresholdPx + extra * 0.32f).coerceAtMost(headerMaxSwipePx)
+                                            } else {
+                                                candidate
+                                            }
+                                            val nowCrossed = abs(dragTotal) >= headerThresholdPx
+                                            if (nowCrossed && !headerCrossed) {
+                                                headerCrossed = true
+                                                com.example.haptics.HapticsEngine.playTick(context, view, hapticSettings)
+                                            } else if (!nowCrossed && headerCrossed) {
+                                                headerCrossed = false
+                                            }
+                                            val target = dragTotal
+                                            swipeScope.launch {
+                                                headerSwipeOffset.snapTo(target)
+                                            }
+                                        }
+                                    )
+                                },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                         Row(
                             modifier = Modifier
                                 .weight(1f)
@@ -649,6 +847,7 @@ fun HabitCard(
                                     }
                                 }
                             }
+                        }
                         }
                     }
 

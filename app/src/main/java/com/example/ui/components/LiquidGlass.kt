@@ -134,6 +134,16 @@ fun LiquidGlassBackdrop.bindToGridScroll(gridState: LazyGridState) {
     }
 }
 
+@Composable
+fun LiquidGlassBackdrop.bindToScrollState(scrollState: androidx.compose.foundation.ScrollState) {
+    LaunchedEffect(this, scrollState) {
+        snapshotFlow { scrollState.value }.collect {
+            scrollTick += 1
+            parentBackdrop?.let { it.scrollTick += 1 }
+        }
+    }
+}
+
 fun Modifier.liquidGlassSource(backdrop: LiquidGlassBackdrop): Modifier = this
     .onGloballyPositioned { coords ->
         val pos = coords.positionInWindow()
@@ -746,5 +756,216 @@ fun StatusBarProgressiveBlurScrim(
         )
     }
 }
+
+/**
+ * Progressive frosted blur overlay replacing the solid opaque drag-handle bar at the top
+ * of modal bottom sheets (Add/Edit Habit, Add/Edit Task).
+ *
+ * Applies a two-stage live GPU blur on API 31+ (~95% frosted at the top edge, smoothly
+ * stepping down through a soft mid-blur and dissolving cleanly to 0% crystal-clear below)
+ * with a floating rounded pill drag handle on top and zero hard cut line.
+ */
+@Composable
+fun SheetTopProgressiveBlurOverlay(
+    backdrop: LiquidGlassBackdrop,
+    scrollOffsetPx: Float,
+    modifier: Modifier = Modifier,
+    tintColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    height: Dp = 44.dp,
+    strongBlurRadius: Dp = 14.dp,
+    softBlurRadius: Dp = 6.dp,
+    showDragHandle: Boolean = true
+) {
+    val density = LocalDensity.current
+    val isDark = LocalIsDarkTheme.current
+    val highContrast = LocalHighContrast.current
+    val hasLiveBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+    // Keep the top lip crisp when resting at scroll 0 so the sheet headline stays sharp,
+    // and smoothly bring in a compact, subtle feathered blur as content scrolls underneath.
+    val scrollRangePx = with(density) { 48.dp.toPx().coerceAtLeast(1f) }
+    val scrollFraction = (scrollOffsetPx / scrollRangePx).coerceIn(0f, 1f)
+    val effectiveHeight = with(density) {
+        androidx.compose.ui.unit.lerp(28.dp, height, scrollFraction)
+    }
+
+    var overlayPosInWindow by remember { mutableStateOf(Offset.Zero) }
+
+    val topTintAlpha = when {
+        highContrast -> 0.68f
+        isDark -> 0.22f
+        else -> 0.18f
+    } * (0.15f + 0.85f * scrollFraction)
+
+    val scrimBrush = remember(tintColor, topTintAlpha) {
+        Brush.verticalGradient(
+            0.0f to tintColor.copy(alpha = topTintAlpha),
+            0.40f to tintColor.copy(alpha = topTintAlpha * 0.48f),
+            0.75f to tintColor.copy(alpha = topTintAlpha * 0.10f),
+            1.0f to Color.Transparent
+        )
+    }
+
+    val strongBlurMask = remember {
+        Brush.verticalGradient(
+            0.0f to Color.Black.copy(alpha = 0.80f),
+            0.25f to Color.Black.copy(alpha = 0.52f),
+            0.55f to Color.Black.copy(alpha = 0.16f),
+            0.85f to Color.Black.copy(alpha = 0.0f),
+            1.0f to Color.Transparent
+        )
+    }
+    val softBlurMask = remember {
+        Brush.verticalGradient(
+            0.0f to Color.Black.copy(alpha = 0.65f),
+            0.35f to Color.Black.copy(alpha = 0.36f),
+            0.70f to Color.Black.copy(alpha = 0.08f),
+            1.0f to Color.Transparent
+        )
+    }
+
+    val strongPx = with(density) { strongBlurRadius.toPx().coerceAtLeast(1f) }
+    val softPx = with(density) { softBlurRadius.toPx().coerceAtLeast(1f) }
+    val strongBlurEffect: ComposeRenderEffect? = remember(strongPx, hasLiveBlur) {
+        if (hasLiveBlur) {
+            android.graphics.RenderEffect.createBlurEffect(
+                strongPx,
+                strongPx,
+                android.graphics.Shader.TileMode.CLAMP
+            ).asComposeRenderEffect()
+        } else null
+    }
+    val softBlurEffect: ComposeRenderEffect? = remember(softPx, hasLiveBlur) {
+        if (hasLiveBlur) {
+            android.graphics.RenderEffect.createBlurEffect(
+                softPx,
+                softPx,
+                android.graphics.Shader.TileMode.CLAMP
+            ).asComposeRenderEffect()
+        } else null
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(effectiveHeight)
+            .onGloballyPositioned { coords ->
+                val pos = coords.positionInWindow()
+                if (overlayPosInWindow != pos) {
+                    overlayPosInWindow = pos
+                }
+            }
+            .testTag("sheet_top_progressive_blur")
+    ) {
+        if (scrollFraction > 0.01f && backdrop.hasRecordedContent && hasLiveBlur) {
+            // Stage 1: Soft mid-range blur feathering smoothly into crystal-clear content below
+            if (softBlurEffect != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            compositingStrategy = CompositingStrategy.Offscreen
+                            alpha = scrollFraction
+                        }
+                        .drawWithContent {
+                            drawContent()
+                            drawRect(brush = softBlurMask, blendMode = BlendMode.DstIn)
+                        }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                compositingStrategy = CompositingStrategy.Offscreen
+                                clip = true
+                                renderEffect = softBlurEffect
+                            }
+                            .drawWithContent {
+                                @Suppress("UNUSED_VARIABLE")
+                                val frameTick = backdrop.scrollTick
+                                // Opaque sheet backing prevents sharp unblurred outlines bleeding through
+                                drawRect(color = tintColor)
+                                val dx = backdrop.sourcePositionInWindow.x - overlayPosInWindow.x
+                                val dy = backdrop.sourcePositionInWindow.y - overlayPosInWindow.y
+                                drawContext.canvas.save()
+                                drawContext.canvas.translate(dx, dy)
+                                drawLayer(backdrop.recordLayer)
+                                drawContext.canvas.restore()
+                            }
+                    )
+                }
+            }
+
+            // Stage 2: Deep 95% frosted blur concentrated at the top edge
+            if (strongBlurEffect != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            compositingStrategy = CompositingStrategy.Offscreen
+                            alpha = scrollFraction
+                        }
+                        .drawWithContent {
+                            drawContent()
+                            drawRect(brush = strongBlurMask, blendMode = BlendMode.DstIn)
+                        }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                compositingStrategy = CompositingStrategy.Offscreen
+                                clip = true
+                                renderEffect = strongBlurEffect
+                            }
+                            .drawWithContent {
+                                @Suppress("UNUSED_VARIABLE")
+                                val frameTick = backdrop.scrollTick
+                                // Opaque sheet backing ensures ~96% pure frosted blur with zero ghosting
+                                drawRect(color = tintColor)
+                                val dx = backdrop.sourcePositionInWindow.x - overlayPosInWindow.x
+                                val dy = backdrop.sourcePositionInWindow.y - overlayPosInWindow.y
+                                drawContext.canvas.save()
+                                drawContext.canvas.translate(dx, dy)
+                                drawLayer(backdrop.recordLayer)
+                                drawContext.canvas.restore()
+                            }
+                    )
+                }
+            }
+        }
+
+        // Subtle airy fade scrim (and clean fallback tint on API < 31 without live blur)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    if (hasLiveBlur) {
+                        scrimBrush
+                    } else {
+                        val fallbackAlpha = (if (highContrast) 0.90f else 0.78f) * (0.20f + 0.80f * scrollFraction)
+                        Brush.verticalGradient(
+                            0.0f to tintColor.copy(alpha = fallbackAlpha),
+                            0.35f to tintColor.copy(alpha = fallbackAlpha * 0.55f),
+                            0.72f to tintColor.copy(alpha = fallbackAlpha * 0.14f),
+                            1.0f to Color.Transparent
+                        )
+                    }
+                )
+        )
+
+        if (showDragHandle) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 10.dp)
+                    .size(width = 34.dp, height = 4.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (highContrast) 0.65f else 0.40f))
+            )
+        }
+    }
+}
+
 
 

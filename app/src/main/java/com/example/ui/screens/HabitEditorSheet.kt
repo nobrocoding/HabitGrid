@@ -99,8 +99,12 @@ import com.example.domain.HabitStackResolver
 import com.example.domain.HeatmapGridBuilder
 import com.example.domain.UnitCatalog
 import com.example.ui.components.IconRegistry
+import com.example.ui.components.SheetTopProgressiveBlurOverlay
 import com.example.ui.components.UnitAndTargetSection
+import com.example.ui.components.bindToScrollState
 import com.example.ui.components.icon
+import com.example.ui.components.liquidGlassSource
+import com.example.ui.components.rememberLiquidGlassBackdrop
 import com.example.ui.theme.HabitPalettes
 import java.time.DayOfWeek
 import java.time.Instant
@@ -234,20 +238,26 @@ fun HabitEditorSheet(
     var showDeleteDialog by remember { mutableStateOf(false) }
 
     val selectedAccent = Color(colorArgb)
+    val sheetScrollState = rememberScrollState()
+    val sheetBackdrop = rememberLiquidGlassBackdrop()
+    sheetBackdrop.bindToScrollState(sheetScrollState)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        dragHandle = null,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 28.dp)
-        ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlassSource(sheetBackdrop)
+                    .verticalScroll(sheetScrollState)
+                    .padding(horizontal = 24.dp)
+                    .padding(top = 34.dp, bottom = 28.dp)
+            ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1267,6 +1277,14 @@ fun HabitEditorSheet(
                     }
                 }
             }
+        }
+
+            SheetTopProgressiveBlurOverlay(
+                backdrop = sheetBackdrop,
+                scrollOffsetPx = sheetScrollState.value.toFloat(),
+                tintColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
         }
     }
 

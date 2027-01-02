@@ -30,6 +30,13 @@ data class AllTasksBuckets(
     val completed: List<TaskEntity>
 )
 
+data class TaskGroupSection(
+    val list: TaskListEntity,
+    val tasks: List<TaskEntity>,
+    val completedCount: Int,
+    val totalCount: Int
+)
+
 object PlanAndTasksDomain {
 
     private val shortDateFormatter = DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())
@@ -81,7 +88,7 @@ object PlanAndTasksDomain {
             if (selectedListIdFilter != null && task.listId != selectedListIdFilter) return@filter false
             if (priorityOnly && !task.isPriority) return@filter false
             if (pendingOnly && task.isCompleted) return@filter false
-            if (query.isNotEmpty() && !task.title.lowercase().contains(query) && !task.notes.lowercase().contains(query)) {
+            if (query.isNotEmpty() && !matchesSearch(task, query)) {
                 return@filter false
             }
             true
@@ -147,7 +154,7 @@ object PlanAndTasksDomain {
             if (task.isDeleted) return@filter false
             if (selectedListIdFilter != null && task.listId != selectedListIdFilter) return@filter false
             if (priorityOnly && !task.isPriority) return@filter false
-            if (query.isNotEmpty() && !task.title.lowercase().contains(query) && !task.notes.lowercase().contains(query)) {
+            if (query.isNotEmpty() && !matchesSearch(task, query)) {
                 return@filter false
             }
             true
@@ -183,6 +190,52 @@ object PlanAndTasksDomain {
             anytime = anytimeItems,
             completed = completed
         )
+    }
+
+    fun buildTaskGroupSections(
+        tasks: List<TaskEntity>,
+        taskLists: List<TaskListEntity>,
+        priorityOnly: Boolean = false,
+        searchQuery: String = ""
+    ): List<TaskGroupSection> {
+        val query = searchQuery.trim().lowercase()
+        val effectiveLists = taskLists.ifEmpty {
+            listOf(TaskListEntity(id = 1L, name = "My Tasks", isDefault = true))
+        }.sortedWith(compareBy<TaskListEntity> { it.sortOrder }.thenBy { it.id })
+        val fallbackListId = effectiveLists.firstOrNull { it.isDefault }?.id ?: effectiveLists.first().id
+
+        val filtered = tasks.filter { task ->
+            if (task.isDeleted) return@filter false
+            if (priorityOnly && !task.isPriority) return@filter false
+            if (query.isNotEmpty() && !matchesSearch(task, query)) return@filter false
+            true
+        }
+
+        val tasksByList = filtered.groupBy { task ->
+            if (effectiveLists.any { it.id == task.listId }) task.listId else fallbackListId
+        }
+
+        return effectiveLists.map { list ->
+            val items = (tasksByList[list.id] ?: emptyList()).sortedWith(
+                compareBy<TaskEntity> { it.isCompleted }
+                    .thenByDescending { it.isPriority }
+                    .thenBy { it.dueEpochDay ?: Long.MAX_VALUE }
+                    .thenBy { it.dueMinutes ?: 1440 }
+                    .thenBy { it.id }
+            )
+            TaskGroupSection(
+                list = list,
+                tasks = items,
+                completedCount = items.count { it.isCompleted },
+                totalCount = items.size
+            )
+        }
+    }
+
+    private fun matchesSearch(task: TaskEntity, lowerQuery: String): Boolean {
+        if (task.title.lowercase().contains(lowerQuery)) return true
+        if (task.notes.lowercase().contains(lowerQuery)) return true
+        return task.parsedSubtasks().any { it.title.lowercase().contains(lowerQuery) }
     }
 
     fun defaultQuickTaskList(taskLists: List<TaskListEntity>): TaskListEntity =

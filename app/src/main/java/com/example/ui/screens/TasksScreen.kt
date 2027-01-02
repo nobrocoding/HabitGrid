@@ -20,6 +20,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,22 +46,32 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -77,6 +88,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,12 +103,17 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import com.example.haptics.HapticsEngine
+import com.example.haptics.LocalHapticSettings
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -109,9 +126,13 @@ import androidx.compose.ui.text.withLink
 import com.example.domain.TaskNoteLinks
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import com.example.data.local.TaskEntity
 import com.example.data.local.TaskListEntity
 import com.example.domain.PlanAndTasksDomain
+import com.example.domain.TaskGroupSection
 import com.example.domain.TaskTimelineDaySection
 import com.example.ui.components.FloatingLiquidGlassHeader
 import com.example.ui.components.LiquidGlassBackdrop
@@ -119,6 +140,7 @@ import com.example.ui.components.LiquidGlassCoinPill
 import com.example.ui.components.LiquidGlassIconButton
 import com.example.ui.components.SlidingSegmentedTrack
 import com.example.ui.components.StatusBarProgressiveBlurScrim
+import com.example.ui.components.TaskGroupEditorDialog
 import com.example.ui.components.TaskHaptics
 import com.example.ui.components.bindToScroll
 import com.example.ui.components.liquidGlassSource
@@ -127,13 +149,15 @@ import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.MotionTokens
 import com.example.ui.theme.pressBounce
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.min
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.TextStyle
 import java.util.Locale
 
-private enum class TasksSubTab { TIMELINE, ALL_TASKS }
+private enum class TasksSubTab { TIMELINE, GROUPS, ALL_TASKS }
 
 private enum class TaskTimelineFilter(val label: String) {
     ALL("All"),
@@ -156,6 +180,12 @@ fun TasksScreen(
     onToggleTaskCompleted: (Long) -> Unit,
     onEditTask: (TaskEntity) -> Unit,
     onQuickAddTaskForDate: (epochDay: Long?) -> Unit,
+    onQuickAddTaskForGroup: (listId: Long) -> Unit = {},
+    onDeleteTask: (Long) -> Unit = {},
+    onToggleSubtask: (taskId: Long, subtaskId: String) -> Unit = { _, _ -> },
+    onAddSubtask: (taskId: Long, title: String) -> Unit = { _, _ -> },
+    onSaveTaskGroup: (name: String, colorArgb: Long, existingId: Long) -> Unit = { _, _, _ -> },
+    onDeleteTaskGroup: (Long) -> Unit = {},
     hapticsEnabled: Boolean = true,
     weekStartDay: DayOfWeek = DayOfWeek.MONDAY
 ) {
@@ -165,8 +195,11 @@ fun TasksScreen(
     var showFilterDropdown by remember { mutableStateOf(false) }
     var searchVisible by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    var showGroupDialog by remember { mutableStateOf(false) }
+    var editingGroup by remember { mutableStateOf<TaskListEntity?>(null) }
     // Preserves in-flight strike-off progress when a task moves between active/completed sections.
     val animProgressCache = remember { mutableStateMapOf<Long, Float>() }
+    val listsById = remember(taskLists) { taskLists.associateBy { it.id } }
 
     val listState = rememberLazyListState()
     backdrop.bindToScroll(listState)
@@ -197,6 +230,15 @@ fun TasksScreen(
             tasks = tasks,
             today = today,
             selectedListIdFilter = selectedListFilterId,
+            priorityOnly = filterMode == TaskTimelineFilter.PRIORITY,
+            searchQuery = searchQuery
+        )
+    }
+
+    val groupSections = remember(tasks, taskLists, filterMode, searchQuery) {
+        PlanAndTasksDomain.buildTaskGroupSections(
+            tasks = tasks,
+            taskLists = taskLists,
             priorityOnly = filterMode == TaskTimelineFilter.PRIORITY,
             searchQuery = searchQuery
         )
@@ -270,8 +312,12 @@ fun TasksScreen(
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     SlidingSegmentedTrack(
-                                        selectedIndex = if (subTab == TasksSubTab.TIMELINE) 0 else 1,
-                                        itemCount = 2,
+                                        selectedIndex = when (subTab) {
+                                            TasksSubTab.TIMELINE -> 0
+                                            TasksSubTab.GROUPS -> 1
+                                            TasksSubTab.ALL_TASKS -> 2
+                                        },
+                                        itemCount = 3,
                                         indicatorColor = MaterialTheme.colorScheme.primaryContainer,
                                         height = 40.dp,
                                         spacing = 0.dp,
@@ -300,16 +346,16 @@ fun TasksScreen(
                                                 Row(
                                                     horizontalArrangement = Arrangement.Center,
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    modifier = Modifier.padding(horizontal = 8.dp)
+                                                    modifier = Modifier.padding(horizontal = 4.dp)
                                                 ) {
                                                     val activeLabel = when {
                                                         selectedListFilterId != null -> taskLists.firstOrNull { it.id == selectedListFilterId }?.name ?: "Timeline"
-                                                        filterMode != TaskTimelineFilter.ALL -> "Timeline · ${filterMode.label}"
+                                                        filterMode != TaskTimelineFilter.ALL -> filterMode.label
                                                         else -> "Timeline"
                                                     }
                                                     Text(
                                                         text = activeLabel,
-                                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                                         color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
@@ -318,7 +364,7 @@ fun TasksScreen(
                                                         imageVector = Icons.Rounded.ArrowDropDown,
                                                         contentDescription = "Filter tasks",
                                                         tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        modifier = Modifier.size(18.dp)
+                                                        modifier = Modifier.size(16.dp)
                                                     )
                                                 }
                                             }
@@ -345,7 +391,7 @@ fun TasksScreen(
                                                     DropdownMenuItem(
                                                         text = {
                                                             Text(
-                                                                "List: ${list.name}",
+                                                                "Group: ${list.name}",
                                                                 fontWeight = if (selectedListFilterId == list.id) FontWeight.Bold else FontWeight.Normal
                                                             )
                                                         },
@@ -357,6 +403,30 @@ fun TasksScreen(
                                                     )
                                                 }
                                             }
+                                        }
+
+                                        // Groups tab
+                                        val groupsSelected = subTab == TasksSubTab.GROUPS
+                                        val groupsInteraction = remember { MutableInteractionSource() }
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(40.dp)
+                                                .pressBounce(groupsInteraction, pressedScale = 0.96f)
+                                                .clip(CircleShape)
+                                                .clickable(
+                                                    interactionSource = groupsInteraction,
+                                                    indication = androidx.compose.material3.ripple(bounded = true)
+                                                ) { subTab = TasksSubTab.GROUPS }
+                                                .testTag("tasks_subtab_groups")
+                                        ) {
+                                            Text(
+                                                text = "Groups",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = if (groupsSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1
+                                            )
                                         }
 
                                         // All Tasks tab
@@ -376,9 +446,10 @@ fun TasksScreen(
                                                 .testTag("tasks_subtab_all")
                                         ) {
                                             Text(
-                                                text = "All Tasks",
-                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                                color = if (allSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                                                text = "All",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = if (allSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1
                                             )
                                         }
                                     }
@@ -432,8 +503,68 @@ fun TasksScreen(
                                 TaskTimelineSectionRow(
                                     section = section,
                                     onToggleTask = onToggleTaskCompleted,
+                                    onDeleteTask = onDeleteTask,
+                                    onToggleSubtask = onToggleSubtask,
+                                    onAddSubtask = onAddSubtask,
                                     onEditTask = onEditTask,
                                     onQuickAdd = { onQuickAddTaskForDate(epoch) },
+                                    hapticsEnabled = hapticsEnabled,
+                                    animProgressCache = animProgressCache,
+                                    weekStartDay = weekStartDay
+                                )
+                            }
+                        } else if (subTab == TasksSubTab.GROUPS) {
+                            item(key = "groups_new_header") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 2.dp, bottom = 2.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${groupSections.size} ${if (groupSections.size == 1) "Group" else "Groups"}",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    FilledTonalButton(
+                                        onClick = {
+                                            editingGroup = null
+                                            showGroupDialog = true
+                                        },
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .height(40.dp)
+                                            .testTag("tasks_new_group_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CreateNewFolder,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("New Group", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                                    }
+                                }
+                            }
+                            items(
+                                items = groupSections,
+                                key = { "grp_${it.list.id}" }
+                            ) { group ->
+                                TaskGroupSectionCard(
+                                    group = group,
+                                    today = today,
+                                    onToggleTask = onToggleTaskCompleted,
+                                    onDeleteTask = onDeleteTask,
+                                    onToggleSubtask = onToggleSubtask,
+                                    onAddSubtask = onAddSubtask,
+                                    onEditTask = onEditTask,
+                                    onQuickAddToGroup = { onQuickAddTaskForGroup(group.list.id) },
+                                    onEditGroup = {
+                                        editingGroup = group.list
+                                        showGroupDialog = true
+                                    },
+                                    onDeleteGroup = { onDeleteTaskGroup(group.list.id) },
                                     hapticsEnabled = hapticsEnabled,
                                     animProgressCache = animProgressCache,
                                     weekStartDay = weekStartDay
@@ -455,8 +586,12 @@ fun TasksScreen(
                                     TaskRowCard(
                                         task = task,
                                         showDateBadge = true,
+                                        groupBadge = listsById[task.listId]?.takeIf { taskLists.size > 1 || !it.isDefault },
                                         today = today,
                                         onToggle = onToggleTaskCompleted,
+                                        onDelete = { onDeleteTask(task.id) },
+                                        onToggleSubtask = onToggleSubtask,
+                                        onAddSubtask = onAddSubtask,
                                         onClick = { onEditTask(task) },
                                         hapticsEnabled = hapticsEnabled,
                                         animProgressCache = animProgressCache,
@@ -475,8 +610,12 @@ fun TasksScreen(
                                     TaskRowCard(
                                         task = task,
                                         showDateBadge = true,
+                                        groupBadge = listsById[task.listId]?.takeIf { taskLists.size > 1 || !it.isDefault },
                                         today = today,
                                         onToggle = onToggleTaskCompleted,
+                                        onDelete = { onDeleteTask(task.id) },
+                                        onToggleSubtask = onToggleSubtask,
+                                        onAddSubtask = onAddSubtask,
                                         onClick = { onEditTask(task) },
                                         hapticsEnabled = hapticsEnabled,
                                         animProgressCache = animProgressCache,
@@ -495,8 +634,12 @@ fun TasksScreen(
                                     TaskRowCard(
                                         task = task,
                                         showDateBadge = false,
+                                        groupBadge = listsById[task.listId]?.takeIf { taskLists.size > 1 || !it.isDefault },
                                         today = today,
                                         onToggle = onToggleTaskCompleted,
+                                        onDelete = { onDeleteTask(task.id) },
+                                        onToggleSubtask = onToggleSubtask,
+                                        onAddSubtask = onAddSubtask,
                                         onClick = { onEditTask(task) },
                                         hapticsEnabled = hapticsEnabled,
                                         animProgressCache = animProgressCache,
@@ -576,6 +719,19 @@ fun TasksScreen(
                 }
             )
         }
+
+        if (showGroupDialog) {
+            TaskGroupEditorDialog(
+                existingGroup = editingGroup,
+                onDismiss = {
+                    showGroupDialog = false
+                    editingGroup = null
+                },
+                onSave = { name, colorArgb ->
+                    onSaveTaskGroup(name, colorArgb, editingGroup?.id ?: 0L)
+                }
+            )
+        }
     }
 }
 
@@ -605,9 +761,206 @@ private fun BucketHeader(title: String, count: Int, tint: Color) {
 }
 
 @Composable
+private fun TaskGroupSectionCard(
+    group: TaskGroupSection,
+    today: LocalDate,
+    onToggleTask: (Long) -> Unit,
+    onDeleteTask: (Long) -> Unit,
+    onToggleSubtask: (Long, String) -> Unit,
+    onAddSubtask: (Long, String) -> Unit,
+    onEditTask: (TaskEntity) -> Unit,
+    onQuickAddToGroup: () -> Unit,
+    onEditGroup: () -> Unit,
+    onDeleteGroup: () -> Unit,
+    hapticsEnabled: Boolean,
+    animProgressCache: MutableMap<Long, Float>,
+    weekStartDay: DayOfWeek = DayOfWeek.MONDAY
+) {
+    val scheme = MaterialTheme.colorScheme
+    val highContrast = LocalHighContrast.current
+    val groupColor = Color(group.list.colorArgb)
+    var expanded by remember(group.list.id) { mutableStateOf(true) }
+    var menuOpen by remember { mutableStateOf(false) }
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = androidx.compose.ui.graphics.lerp(
+            scheme.surfaceContainerLow,
+            groupColor,
+            if (highContrast) 0.12f else 0.06f
+        ),
+        border = BorderStroke(
+            width = if (highContrast) 1.5.dp else 1.dp,
+            color = groupColor.copy(alpha = if (highContrast) 0.65f else 0.25f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("task_group_card_${group.list.id}")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(MotionTokens.spatialIntSize)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { expanded = !expanded },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(start = 4.dp, end = 10.dp)
+                        .size(12.dp)
+                        .clip(CircleShape)
+                        .background(groupColor)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = group.list.name,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (group.totalCount > 0) {
+                            Surface(
+                                shape = CircleShape,
+                                color = groupColor.copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = "${group.completedCount}/${group.totalCount}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = groupColor,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    if (group.totalCount > 0) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        LinearProgressIndicator(
+                            progress = { group.completedCount.toFloat() / group.totalCount.toFloat() },
+                            color = groupColor,
+                            trackColor = groupColor.copy(alpha = 0.16f),
+                            modifier = Modifier
+                                .fillMaxWidth(0.7f)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onQuickAddToGroup,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Add task to ${group.list.name}",
+                        tint = groupColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Box {
+                    IconButton(
+                        onClick = { menuOpen = true },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "Group options",
+                            tint = scheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Edit group") },
+                            leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            onClick = {
+                                menuOpen = false
+                                onEditGroup()
+                            }
+                        )
+                        if (!group.list.isDefault) {
+                            DropdownMenuItem(
+                                text = { Text("Delete group", color = scheme.error) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = null,
+                                        tint = scheme.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    menuOpen = false
+                                    onDeleteGroup()
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(MotionTokens.spatialIntSize) + fadeIn(MotionTokens.snappyFloat),
+                exit = shrinkVertically(MotionTokens.spatialIntSize) + fadeOut(MotionTokens.snappyFloat)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (group.tasks.isEmpty()) {
+                        Text(
+                            text = "No tasks yet. Tap + to add one to ${group.list.name}.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
+                        )
+                    } else {
+                        group.tasks.forEach { task ->
+                            androidx.compose.runtime.key("grp_${group.list.id}_${task.id}") {
+                                TaskRowCard(
+                                    task = task,
+                                    showDateBadge = task.dueEpochDay != null,
+                                    today = today,
+                                    onToggle = onToggleTask,
+                                    onDelete = { onDeleteTask(task.id) },
+                                    onToggleSubtask = onToggleSubtask,
+                                    onAddSubtask = onAddSubtask,
+                                    onClick = { onEditTask(task) },
+                                    hapticsEnabled = hapticsEnabled,
+                                    animProgressCache = animProgressCache,
+                                    weekStartDay = weekStartDay
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun TaskTimelineSectionRow(
     section: TaskTimelineDaySection,
     onToggleTask: (Long) -> Unit,
+    onDeleteTask: (Long) -> Unit,
+    onToggleSubtask: (Long, String) -> Unit,
+    onAddSubtask: (Long, String) -> Unit,
     onEditTask: (TaskEntity) -> Unit,
     onQuickAdd: () -> Unit,
     hapticsEnabled: Boolean,
@@ -757,6 +1110,9 @@ private fun TaskTimelineSectionRow(
                                 showDateBadge = false,
                                 today = section.date,
                                 onToggle = onToggleTask,
+                                onDelete = { onDeleteTask(task.id) },
+                                onToggleSubtask = onToggleSubtask,
+                                onAddSubtask = onAddSubtask,
                                 onClick = { onEditTask(task) },
                                 hapticsEnabled = hapticsEnabled,
                                 animProgressCache = animProgressCache,
@@ -774,6 +1130,9 @@ private fun TaskTimelineSectionRow(
                             showDateBadge = false,
                             today = section.date,
                             onToggle = onToggleTask,
+                            onDelete = { onDeleteTask(task.id) },
+                            onToggleSubtask = onToggleSubtask,
+                            onAddSubtask = onAddSubtask,
                             onClick = { onEditTask(task) },
                             hapticsEnabled = hapticsEnabled,
                             animProgressCache = animProgressCache,
@@ -811,16 +1170,28 @@ private fun TaskRowCard(
     showDateBadge: Boolean,
     today: LocalDate,
     onToggle: (Long) -> Unit,
+    onDelete: () -> Unit,
     onClick: () -> Unit,
     hapticsEnabled: Boolean,
     animProgressCache: MutableMap<Long, Float>,
     weekStartDay: DayOfWeek = DayOfWeek.MONDAY,
+    groupBadge: TaskListEntity? = null,
+    onToggleSubtask: (Long, String) -> Unit = { _, _ -> },
+    onAddSubtask: (Long, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
     val highContrast = LocalHighContrast.current
     val view = LocalView.current
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val hapticSettings = LocalHapticSettings.current
+    val swipeScope = rememberCoroutineScope()
+    val subtasks = remember(task.subtasksJson) { task.parsedSubtasks() }
+    val hasIncompleteSubtasks = remember(subtasks) { subtasks.any { !it.isCompleted } }
+    var subtasksExpanded by remember(task.id) { mutableStateOf(false) }
+    var showInlineSubtaskAdd by remember(task.id) { mutableStateOf(false) }
+    var inlineSubtaskText by remember(task.id) { mutableStateOf("") }
 
     val customColor = task.colorArgb?.let { Color(it) }
     val checkAccent = customColor ?: scheme.primary
@@ -940,16 +1311,184 @@ private fun TaskRowCard(
 
     var titleLayoutResult by remember(task.id, task.title) { mutableStateOf<TextLayoutResult?>(null) }
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = cardBg,
-        border = cardBorder,
+    val swipeOffset = remember(task.id) { Animatable(0f) }
+    val swipeThresholdPx = with(density) { 72.dp.toPx() }
+    val maxSwipePx = with(density) { 112.dp.toPx() }
+    var crossedThreshold by remember(task.id) { mutableStateOf(false) }
+
+    val dragProgress = (abs(swipeOffset.value) / swipeThresholdPx).coerceIn(0f, 1f)
+    val isSwipingRight = swipeOffset.value > 2f
+    val isSwipingLeft = swipeOffset.value < -2f
+
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .testTag("task_row_${task.id}")
     ) {
+        if (isSwipingRight || isSwipingLeft) {
+            val revealBg = when {
+                isSwipingRight && !task.isCompleted -> scheme.primaryContainer
+                isSwipingRight -> scheme.surfaceContainerHighest
+                else -> scheme.errorContainer
+            }
+            val revealTint = when {
+                isSwipingRight && !task.isCompleted -> scheme.onPrimaryContainer
+                isSwipingRight -> scheme.onSurfaceVariant
+                else -> scheme.onErrorContainer
+            }
+            Row(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(revealBg.copy(alpha = 0.35f + 0.65f * dragProgress))
+                    .padding(horizontal = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = if (isSwipingRight) Arrangement.Start else Arrangement.End
+            ) {
+                val iconScale = 0.78f + 0.28f * dragProgress
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = iconScale
+                        scaleY = iconScale
+                        alpha = (0.35f + 0.65f * dragProgress).coerceIn(0f, 1f)
+                    }
+                ) {
+                    if (isSwipingRight) {
+                        Icon(
+                            imageVector = if (task.isCompleted) Icons.AutoMirrored.Rounded.Undo else Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = revealTint,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Text(
+                            text = if (task.isCompleted) "Undo" else "Done",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = revealTint
+                        )
+                    } else {
+                        Text(
+                            text = "Delete",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = revealTint
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = null,
+                            tint = revealTint,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = cardBg,
+            border = cardBorder,
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer { translationX = swipeOffset.value }
+                .pointerInput(task.id, task.isCompleted, hapticsEnabled) {
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            crossedThreshold = false
+                        },
+                        onDragEnd = {
+                            val current = swipeOffset.value
+                            crossedThreshold = false
+                            when {
+                                current >= swipeThresholdPx -> {
+                                    if (!task.isCompleted && hasIncompleteSubtasks) {
+                                        subtasksExpanded = true
+                                        if (hapticsEnabled) {
+                                            HapticsEngine.playTick(context, view, hapticSettings)
+                                        }
+                                        onToggle(task.id)
+                                    } else {
+                                        animProgressCache[task.id] = completionProgressAnim.value
+                                        togglePop = true
+                                        if (task.isCompleted) {
+                                            TaskHaptics.playTaskUndoPulse(context, view, hapticsEnabled)
+                                        } else {
+                                            TaskHaptics.playTaskCompleteRumble(context, view, hapticsEnabled)
+                                        }
+                                        onToggle(task.id)
+                                    }
+                                    swipeScope.launch {
+                                        swipeOffset.animateTo(0f, MotionTokens.bouncyFloat)
+                                    }
+                                }
+                                current <= -swipeThresholdPx -> {
+                                    swipeScope.launch {
+                                        swipeOffset.animateTo(-maxSwipePx * 1.4f, MotionTokens.snappyFloat)
+                                        onDelete()
+                                    }
+                                }
+                                else -> {
+                                    swipeScope.launch {
+                                        swipeOffset.animateTo(0f, MotionTokens.bouncyFloat)
+                                    }
+                                }
+                            }
+                        },
+                        onDragCancel = {
+                            crossedThreshold = false
+                            swipeScope.launch {
+                                swipeOffset.animateTo(0f, MotionTokens.bouncyFloat)
+                            }
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            val rawNext = swipeOffset.value + dragAmount
+                            val damped = if (abs(rawNext) > swipeThresholdPx) {
+                                val sign = if (rawNext >= 0f) 1f else -1f
+                                val extra = abs(rawNext) - swipeThresholdPx
+                                sign * (swipeThresholdPx + extra * 0.35f).coerceAtMost(maxSwipePx)
+                            } else {
+                                rawNext
+                            }
+                            val nowCrossed = abs(damped) >= swipeThresholdPx
+                            if (nowCrossed && !crossedThreshold) {
+                                crossedThreshold = true
+                                if (hapticsEnabled) {
+                                    HapticsEngine.playTick(context, view, hapticSettings)
+                                }
+                            } else if (!nowCrossed && crossedThreshold) {
+                                crossedThreshold = false
+                            }
+                            swipeScope.launch {
+                                swipeOffset.snapTo(damped)
+                            }
+                        }
+                    )
+                }
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(onClick = onClick)
+                .semantics {
+                    customActions = listOf(
+                        CustomAccessibilityAction(
+                            label = if (task.isCompleted) "Mark incomplete" else "Mark complete",
+                            action = {
+                                animProgressCache[task.id] = completionProgressAnim.value
+                                togglePop = true
+                                onToggle(task.id)
+                                true
+                            }
+                        ),
+                        CustomAccessibilityAction(
+                            label = "Delete task",
+                            action = {
+                                onDelete()
+                                true
+                            }
+                        )
+                    )
+                }
+                .testTag("task_row_${task.id}")
+        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -977,15 +1516,23 @@ private fun TaskRowCard(
                         interactionSource = toggleInteraction,
                         indication = androidx.compose.material3.ripple(bounded = true)
                     ) {
-                        // Snapshot current progress before state changes so moved Timeline rows animate seamlessly.
-                        animProgressCache[task.id] = completionProgressAnim.value
-                        togglePop = true
-                        if (task.isCompleted) {
-                            TaskHaptics.playTaskUndoPulse(context, view, hapticsEnabled)
+                        if (!task.isCompleted && hasIncompleteSubtasks) {
+                            subtasksExpanded = true
+                            if (hapticsEnabled) {
+                                HapticsEngine.playTick(context, view, hapticSettings)
+                            }
+                            onToggle(task.id)
                         } else {
-                            TaskHaptics.playTaskCompleteRumble(context, view, hapticsEnabled)
+                            // Snapshot current progress before state changes so moved Timeline rows animate seamlessly.
+                            animProgressCache[task.id] = completionProgressAnim.value
+                            togglePop = true
+                            if (task.isCompleted) {
+                                TaskHaptics.playTaskUndoPulse(context, view, hapticsEnabled)
+                            } else {
+                                TaskHaptics.playTaskCompleteRumble(context, view, hapticsEnabled)
+                            }
+                            onToggle(task.id)
                         }
-                        onToggle(task.id)
                     }
                     .semantics {
                         contentDescription = if (task.isCompleted) "Mark ${task.title} incomplete" else "Complete ${task.title}"
@@ -1101,13 +1648,13 @@ private fun TaskRowCard(
                     }
                     task.formattedDueTime()?.let { add(it) }
                 }
-                if (metaParts.isNotEmpty() || repeatBadge != null || task.notes.isNotBlank()) {
+                if (metaParts.isNotEmpty() || repeatBadge != null || task.notes.isNotBlank() || groupBadge != null || subtasks.isNotEmpty()) {
                     val noteMetaText = if (noteLinks.isEmpty()) {
                         (metaParts + listOfNotNull(task.notes.takeIf { it.isNotBlank() })).joinToString(" · ")
                     } else {
                         metaParts.joinToString(" · ")
                     }
-                    if (noteMetaText.isNotEmpty() || repeatBadge != null) {
+                    if (noteMetaText.isNotEmpty() || repeatBadge != null || groupBadge != null || subtasks.isNotEmpty()) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1121,6 +1668,26 @@ private fun TaskRowCard(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false)
                                 )
+                            }
+                            if (groupBadge != null) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(groupBadge.colorArgb).copy(alpha = metaAlpha))
+                                    )
+                                    Text(
+                                        text = groupBadge.name,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = scheme.onSurfaceVariant.copy(alpha = metaAlpha),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                             if (repeatBadge != null) {
                                 Row(
@@ -1141,6 +1708,45 @@ private fun TaskRowCard(
                                     )
                                 }
                             }
+                        }
+                    }
+                    if (subtasks.isNotEmpty()) {
+                        val doneSubs = subtasks.count { it.isCompleted }
+                        val allSubsDone = doneSubs == subtasks.size
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    (if (allSubsDone) checkAccent else scheme.primary).copy(alpha = if (highContrast) 0.20f else 0.11f)
+                                )
+                                .clickable { subtasksExpanded = !subtasksExpanded }
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                                .testTag("task_subtasks_toggle_${task.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Checklist,
+                                contentDescription = null,
+                                tint = if (allSubsDone) checkAccent else scheme.primary,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = "$doneSubs/${subtasks.size} steps",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = if (allSubsDone) checkAccent else scheme.primary,
+                                maxLines = 1
+                            )
+                            Icon(
+                                imageVector = if (subtasksExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = if (subtasksExpanded) "Collapse sub-tasks" else "Expand sub-tasks",
+                                tint = if (allSubsDone) checkAccent else scheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
                         }
                     }
                     if (noteLinks.isNotEmpty()) {
@@ -1234,6 +1840,139 @@ private fun TaskRowCard(
                     modifier = Modifier.padding(end = 10.dp).size(16.dp)
                 )
             }
+        }
+
+        AnimatedVisibility(
+            visible = subtasksExpanded && (subtasks.isNotEmpty() || showInlineSubtaskAdd),
+            enter = expandVertically(MotionTokens.spatialIntSize) + fadeIn(MotionTokens.snappyFloat),
+            exit = shrinkVertically(MotionTokens.spatialIntSize) + fadeOut(MotionTokens.snappyFloat)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 36.dp, end = 10.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                subtasks.forEach { sub ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                if (hapticsEnabled) {
+                                    if (sub.isCompleted) {
+                                        TaskHaptics.playTaskUndoPulse(context, view, true)
+                                    } else {
+                                        val remainingOthers = subtasks.count { it.id != sub.id && !it.isCompleted }
+                                        if (remainingOthers == 0) {
+                                            TaskHaptics.playTaskCompleteRumble(context, view, true)
+                                        } else {
+                                            HapticsEngine.playTick(context, view, hapticSettings)
+                                        }
+                                    }
+                                }
+                                onToggleSubtask(task.id, sub.id)
+                            }
+                            .padding(vertical = 4.dp)
+                            .testTag("task_subtask_row_${task.id}_${sub.id}")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(36.dp)
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .background(if (sub.isCompleted) checkAccent else Color.Transparent)
+                                    .border(
+                                        width = 1.75.dp,
+                                        color = if (sub.isCompleted) checkAccent else scheme.outline,
+                                        shape = CircleShape
+                                    )
+                            ) {
+                                if (sub.isCompleted) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "Done",
+                                        tint = if (customColor != null) Color.White else scheme.onPrimary,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = sub.title,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontWeight = FontWeight.Medium,
+                                textDecoration = if (sub.isCompleted) TextDecoration.LineThrough else TextDecoration.None
+                            ),
+                            color = if (sub.isCompleted) scheme.onSurfaceVariant.copy(alpha = 0.65f) else scheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                if (showInlineSubtaskAdd) {
+                    val submitInline = {
+                        val trimmed = inlineSubtaskText.trim()
+                        if (trimmed.isNotEmpty()) {
+                            onAddSubtask(task.id, trimmed)
+                            inlineSubtaskText = ""
+                            showInlineSubtaskAdd = false
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = inlineSubtaskText,
+                            onValueChange = { inlineSubtaskText = it },
+                            placeholder = { Text("New follow-up step...", style = MaterialTheme.typography.bodySmall) },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodySmall,
+                            shape = RoundedCornerShape(12.dp),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { submitInline() }),
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = submitInline,
+                            enabled = inlineSubtaskText.trim().isNotEmpty(),
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = "Save step", tint = checkAccent, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showInlineSubtaskAdd = true }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                        Text(
+                            text = "Add follow-up step",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = scheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+        }
         }
     }
 }

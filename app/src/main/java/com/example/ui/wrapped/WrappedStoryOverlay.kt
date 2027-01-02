@@ -21,6 +21,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -96,10 +98,15 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import com.example.ui.theme.MotionTokens
+import kotlin.math.abs
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -328,10 +335,93 @@ fun WrappedStoryOverlay(
         if (highContrast) scheme else resolveWrappedScheme(SeedPalette.VERMILION, isDark = true, highContrast = false)
     }
 
+    val dismissOffsetY = remember { Animatable(0f) }
+    val density = LocalDensity.current
+    val dismissThresholdPx = with(density) { 120.dp.toPx() }
+    val dismissVelocityThresholdPx = with(density) { 900.dp.toPx() }
+    val dismissProgress = (dismissOffsetY.value / (dismissThresholdPx * 2.2f)).coerceIn(0f, 1f)
+
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer {
+                val y = dismissOffsetY.value.coerceAtLeast(0f)
+                val s = lerp(1f, 0.90f, dismissProgress)
+                translationY = y
+                scaleX = s
+                scaleY = s
+                shape = RoundedCornerShape(lerp(0f, 28f, dismissProgress).dp)
+                clip = y > 1f
+            }
             .background(if (highContrast && currentPage < STORY_SLIDE_COUNT - 1) scheme.surface else Color(0xFF0A0B0E))
+            .pointerInput(Unit) {
+                val touchSlop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var draggingDown = false
+                    var cancelled = false
+                    val velocityTracker = VelocityTracker()
+                    velocityTracker.addPosition(down.uptimeMillis, down.position)
+
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            break
+                        }
+                        val delta = change.positionChange()
+                        totalDx += delta.x
+                        totalDy += delta.y
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+
+                        if (!draggingDown && !cancelled) {
+                            if (abs(totalDx) > touchSlop && abs(totalDx) >= abs(totalDy)) {
+                                // Horizontal swipe belongs to HorizontalPager
+                                cancelled = true
+                            } else if (totalDy > touchSlop && totalDy > abs(totalDx) * 1.35f) {
+                                draggingDown = true
+                                isPaused = true
+                            } else if (totalDy < -touchSlop) {
+                                cancelled = true
+                            }
+                        }
+
+                        if (draggingDown) {
+                            change.consume()
+                            val targetY = totalDy.coerceAtLeast(0f) * 0.85f
+                            scope.launch {
+                                dismissOffsetY.snapTo(targetY)
+                            }
+                        }
+                    }
+
+                    if (draggingDown) {
+                        val vy = velocityTracker.calculateVelocity().y
+                        val currentY = dismissOffsetY.value
+                        if (currentY >= dismissThresholdPx || (currentY > dismissThresholdPx * 0.35f && vy >= dismissVelocityThresholdPx)) {
+                            com.example.haptics.HapticsEngine.playTick(
+                                context = context,
+                                view = view,
+                                settings = preferences.toHapticSettings()
+                            )
+                            scope.launch {
+                                dismissOffsetY.animateTo(
+                                    targetValue = size.height.toFloat().coerceAtLeast(800f),
+                                    animationSpec = tween(durationMillis = 190, easing = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f))
+                                )
+                                onDismiss()
+                            }
+                        } else {
+                            isPaused = false
+                            scope.launch {
+                                dismissOffsetY.animateTo(0f, MotionTokens.spatialFloat)
+                            }
+                        }
+                    }
+                }
+            }
             .testTag("wrapped_story_overlay")
     ) {
         HorizontalPager(

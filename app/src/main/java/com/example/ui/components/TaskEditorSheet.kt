@@ -23,11 +23,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Link
@@ -66,12 +70,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import android.view.HapticFeedbackConstants
 import com.example.data.local.HabitEntity
 import com.example.data.local.TaskEntity
 import com.example.data.local.TaskListEntity
 import com.example.data.local.TaskRepeatType
+import com.example.data.local.TaskSubtask
+import com.example.data.local.encodeTaskSubtasks
 import com.example.domain.HeatmapGridBuilder
 import com.example.domain.PlanAndTasksDomain
 import com.example.domain.TaskRecurrence
@@ -80,6 +88,7 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.TextStyle
 import java.util.Locale
+import java.util.UUID
 
 private enum class TaskRepeatEndMode(val label: String) {
     NEVER("Never"),
@@ -102,6 +111,7 @@ fun TaskEditorSheet(
     onSave: (TaskEntity) -> Unit,
     onDelete: (Long) -> Unit,
     onToggleHidden: ((Long, Boolean) -> Unit)? = null,
+    onCreateGroup: ((name: String, colorArgb: Long, onCreated: (Long) -> Unit) -> Unit)? = null,
     initialHidden: Boolean = false,
     weekStartDay: DayOfWeek = DayOfWeek.MONDAY
 ) {
@@ -128,6 +138,11 @@ fun TaskEditorSheet(
     var reminderStyleOverride by remember { mutableStateOf(existingTask?.reminderStyleOverride ?: "DEFAULT") }
     var selectedColorArgb by remember { mutableStateOf(existingTask?.colorArgb) }
     var showAddLinkDialog by remember { mutableStateOf(false) }
+    var showCreateGroupDialog by remember { mutableStateOf(false) }
+    var subtasks by remember(existingTask?.id) {
+        mutableStateOf(existingTask?.parsedSubtasks() ?: emptyList())
+    }
+    var newSubtaskTitle by remember { mutableStateOf("") }
 
     // Repeating task state
     var repeatType by remember {
@@ -158,19 +173,27 @@ fun TaskEditorSheet(
         mutableIntStateOf((existingTask?.repeatMaxOccurrences ?: 5).coerceIn(1, 100))
     }
 
+    val sheetScrollState = rememberScrollState()
+    val sheetBackdrop = rememberLiquidGlassBackdrop()
+    sheetBackdrop.bindToScrollState(sheetScrollState)
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        dragHandle = null,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlassSource(sheetBackdrop)
+                    .verticalScroll(sheetScrollState)
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 34.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -206,7 +229,7 @@ fun TaskEditorSheet(
             )
 
             Text(
-                text = "List",
+                text = "Group",
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -214,14 +237,195 @@ fun TaskEditorSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 effectiveLists.forEach { list ->
                     FilterChip(
                         selected = listId == list.id,
                         onClick = { listId = list.id },
+                        leadingIcon = {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(list.colorArgb))
+                            )
+                        },
                         label = { Text(list.name, fontWeight = FontWeight.SemiBold) }
                     )
+                }
+                if (onCreateGroup != null) {
+                    FilterChip(
+                        selected = false,
+                        onClick = { showCreateGroupDialog = true },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = { Text("New", fontWeight = FontWeight.SemiBold) },
+                        modifier = Modifier.testTag("task_editor_new_group_chip")
+                    )
+                }
+            }
+
+            if (showCreateGroupDialog && onCreateGroup != null) {
+                TaskGroupEditorDialog(
+                    onDismiss = { showCreateGroupDialog = false },
+                    onSave = { groupName, groupColor ->
+                        onCreateGroup(groupName, groupColor) { createdId ->
+                            listId = createdId
+                        }
+                    }
+                )
+            }
+
+            // Follow-up Sub-tasks (required before parent task can be marked done)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Checklist,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Sub-tasks",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (subtasks.isNotEmpty()) {
+                        val doneCount = subtasks.count { it.isCompleted }
+                        Text(
+                            text = "$doneCount/${subtasks.size}",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                Text(
+                    text = "Complete all follow-up steps to finish this task.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                subtasks.forEach { sub ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 4.dp, end = 4.dp)
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    subtasks = subtasks.map {
+                                        if (it.id == sub.id) it.copy(isCompleted = !it.isCompleted) else it
+                                    }
+                                },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (sub.isCompleted) MaterialTheme.colorScheme.primary
+                                            else Color.Transparent
+                                        )
+                                        .border(
+                                            width = 2.dp,
+                                            color = if (sub.isCompleted) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.outline,
+                                            shape = CircleShape
+                                        )
+                                ) {
+                                    if (sub.isCompleted) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = "Completed",
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = sub.title,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    textDecoration = if (sub.isCompleted) TextDecoration.LineThrough else TextDecoration.None
+                                ),
+                                color = if (sub.isCompleted) MaterialTheme.colorScheme.onSurfaceVariant
+                                else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { subtasks = subtasks.filterNot { it.id == sub.id } },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Remove sub-task",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                val commitNewSubtask = {
+                    val trimmed = newSubtaskTitle.trim()
+                    if (trimmed.isNotEmpty()) {
+                        subtasks = subtasks + TaskSubtask(
+                            id = UUID.randomUUID().toString(),
+                            title = trimmed,
+                            isCompleted = false
+                        )
+                        newSubtaskTitle = ""
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = newSubtaskTitle,
+                        onValueChange = { newSubtaskTitle = it },
+                        placeholder = { Text("Add a follow-up step...") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { commitNewSubtask() }),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("task_subtask_input")
+                    )
+                    FilledTonalIconButton(
+                        onClick = commitNewSubtask,
+                        enabled = newSubtaskTitle.trim().isNotEmpty(),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("task_add_subtask_button")
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = "Add sub-task")
+                    }
                 }
             }
 
@@ -804,6 +1008,21 @@ fun TaskEditorSheet(
                         val outDueEpoch = if (isRep && dueEpochDay == null) today.toEpochDay() else dueEpochDay
                         val outEndEpoch = if (isRep && repeatEndMode == TaskRepeatEndMode.ON_DATE) repeatEndEpochDay else null
                         val outMaxOcc = if (isRep && repeatEndMode == TaskRepeatEndMode.AFTER_COUNT) repeatMaxOccurrences.coerceIn(1, 100) else null
+                        val finalSubtasks = buildList {
+                            addAll(subtasks)
+                            val pendingSub = newSubtaskTitle.trim()
+                            if (pendingSub.isNotEmpty()) {
+                                add(
+                                    TaskSubtask(
+                                        id = UUID.randomUUID().toString(),
+                                        title = pendingSub,
+                                        isCompleted = false
+                                    )
+                                )
+                            }
+                        }
+                        val canStayCompleted = (existingTask?.isCompleted == true) &&
+                            (finalSubtasks.isEmpty() || finalSubtasks.all { it.isCompleted })
                         val saved = (existingTask ?: TaskEntity(title = "", isHidden = initialHidden)).copy(
                             listId = listId,
                             title = title.trim().ifBlank { "Untitled task" },
@@ -811,6 +1030,8 @@ fun TaskEditorSheet(
                             dueEpochDay = outDueEpoch,
                             dueMinutes = dueMinutes,
                             isPriority = isPriority,
+                            isCompleted = canStayCompleted,
+                            completedAtMillis = if (canStayCompleted) existingTask?.completedAtMillis else null,
                             isHidden = existingTask?.isHidden ?: initialHidden,
                             reminderStyleOverride = reminderStyleOverride,
                             colorArgb = selectedColorArgb,
@@ -820,7 +1041,8 @@ fun TaskEditorSheet(
                             repeatEndEpochDay = outEndEpoch,
                             repeatMaxOccurrences = outMaxOcc,
                             repeatOccurrenceCount = if (isRep) (existingTask?.repeatOccurrenceCount ?: 0) else 0,
-                            repeatSeriesId = if (isRep) existingTask?.repeatSeriesId else null
+                            repeatSeriesId = if (isRep) existingTask?.repeatSeriesId else null,
+                            subtasksJson = encodeTaskSubtasks(finalSubtasks)
                         )
                         onSave(saved)
                         onDismiss()
@@ -833,6 +1055,14 @@ fun TaskEditorSheet(
                     Text(if (existingTask == null) "Add Task" else "Save", fontWeight = FontWeight.Bold)
                 }
             }
+        }
+
+            SheetTopProgressiveBlurOverlay(
+                backdrop = sheetBackdrop,
+                scrollOffsetPx = sheetScrollState.value.toFloat(),
+                tintColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
         }
     }
 }

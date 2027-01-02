@@ -115,7 +115,10 @@ object TaskRecurrence {
             repeatEndEpochDay = completedTask.repeatEndEpochDay,
             repeatMaxOccurrences = completedTask.repeatMaxOccurrences,
             repeatOccurrenceCount = completedTask.repeatOccurrenceCount + 1,
-            repeatSeriesId = seriesId
+            repeatSeriesId = seriesId,
+            subtasksJson = com.example.data.local.encodeTaskSubtasks(
+                completedTask.parsedSubtasks().map { it.copy(isCompleted = false) }
+            )
         )
     }
 

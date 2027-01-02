@@ -50,7 +50,9 @@ data class TaskToggleResult(
     val isCompleted: Boolean,
     val task: TaskEntity,
     val spawnedNextTask: TaskEntity? = null,
-    val removedNextTaskIds: List<Long> = emptyList()
+    val removedNextTaskIds: List<Long> = emptyList(),
+    val blockedBySubtasks: Boolean = false,
+    val remainingSubtasks: Int = 0
 )
 
 enum class ImportMode {
@@ -115,6 +117,19 @@ class HabitRepository(
         return savedId
     }
 
+    suspend fun deleteTaskList(listId: Long): Boolean {
+        val allLists = dao.getAllTaskLists()
+        val target = allLists.firstOrNull { it.id == listId } ?: return false
+        if (target.isDefault || allLists.size <= 1) return false
+        val fallback = allLists.firstOrNull { it.id != listId && it.isDefault }
+            ?: allLists.firstOrNull { it.id != listId }
+            ?: return false
+        dao.moveTasksToList(sourceListId = listId, targetListId = fallback.id)
+        dao.deleteTaskListById(listId)
+        onDataMutated()
+        return true
+    }
+
     suspend fun upsertTask(task: TaskEntity): Long {
         val listId = if (task.listId > 0L) task.listId else ensureDefaultTaskList().id
         val clean = task.copy(
@@ -154,6 +169,15 @@ class HabitRepository(
         val next = !existing.isCompleted
 
         if (next) {
+            val remaining = existing.remainingSubtaskCount
+            if (remaining > 0) {
+                return@withLock TaskToggleResult(
+                    isCompleted = false,
+                    task = existing,
+                    blockedBySubtasks = true,
+                    remainingSubtasks = remaining
+                )
+            }
             val seriesId = if (existing.isRepeating) (existing.repeatSeriesId ?: existing.id) else existing.repeatSeriesId
             val updatedTask = existing.copy(
                 isCompleted = true,
@@ -215,6 +239,117 @@ class HabitRepository(
                 removedNextTaskIds = removedIds
             )
         }
+    }
+
+    suspend fun toggleSubtaskCompleted(
+        taskId: Long,
+        subtaskId: String,
+        today: LocalDate = LocalDate.now()
+    ): TaskToggleResult? = taskToggleMutex.withLock {
+        val existing = dao.getTaskById(taskId) ?: return@withLock null
+        val currentSubs = existing.parsedSubtasks()
+        if (currentSubs.isEmpty()) return@withLock null
+        val updatedSubs = currentSubs.map { sub ->
+            if (sub.id == subtaskId) sub.copy(isCompleted = !sub.isCompleted) else sub
+        }
+        val encoded = com.example.data.local.encodeTaskSubtasks(updatedSubs)
+        val now = System.currentTimeMillis()
+        val allDone = updatedSubs.all { it.isCompleted }
+
+        if (allDone && !existing.isCompleted) {
+            val seriesId = if (existing.isRepeating) (existing.repeatSeriesId ?: existing.id) else existing.repeatSeriesId
+            val updatedTask = existing.copy(
+                subtasksJson = encoded,
+                isCompleted = true,
+                completedAtMillis = now,
+                updatedAtMillis = now,
+                repeatSeriesId = seriesId
+            )
+            dao.updateTask(updatedTask)
+
+            var spawned: TaskEntity? = null
+            if (updatedTask.isRepeating && seriesId != null) {
+                val existingUncompleted = dao.getUncompletedTasksInSeries(seriesId)
+                    .filter { it.id != updatedTask.id }
+                if (existingUncompleted.isEmpty()) {
+                    val candidate = TaskRecurrence.buildNextOccurrence(
+                        completedTask = updatedTask,
+                        seriesId = seriesId,
+                        today = today
+                    )
+                    if (candidate != null) {
+                        val newId = dao.insertTask(candidate)
+                        spawned = candidate.copy(id = newId)
+                    }
+                }
+            }
+            onDataMutated()
+            return@withLock TaskToggleResult(
+                isCompleted = true,
+                task = updatedTask,
+                spawnedNextTask = spawned
+            )
+        } else if (!allDone && existing.isCompleted) {
+            val updatedTask = existing.copy(
+                subtasksJson = encoded,
+                isCompleted = false,
+                completedAtMillis = null,
+                updatedAtMillis = now
+            )
+            dao.updateTask(updatedTask)
+            val removedIds = mutableListOf<Long>()
+            val seriesId = existing.repeatSeriesId
+            if (existing.isRepeating && seriesId != null) {
+                val targetOccurrence = existing.repeatOccurrenceCount + 1
+                val uncompletedSiblings = dao.getUncompletedTasksInSeries(seriesId)
+                    .filter { it.id != existing.id && it.repeatOccurrenceCount == targetOccurrence }
+                uncompletedSiblings.forEach { removedIds.add(it.id) }
+                if (removedIds.isNotEmpty()) {
+                    dao.deleteSpawnedSeriesTasks(
+                        seriesId = seriesId,
+                        excludeTaskId = existing.id,
+                        targetOccurrenceCount = targetOccurrence
+                    )
+                }
+            }
+            onDataMutated()
+            return@withLock TaskToggleResult(
+                isCompleted = false,
+                task = updatedTask,
+                removedNextTaskIds = removedIds
+            )
+        } else {
+            val updatedTask = existing.copy(subtasksJson = encoded, updatedAtMillis = now)
+            dao.updateTask(updatedTask)
+            onDataMutated()
+            return@withLock TaskToggleResult(
+                isCompleted = updatedTask.isCompleted,
+                task = updatedTask,
+                remainingSubtasks = updatedSubs.count { !it.isCompleted }
+            )
+        }
+    }
+
+    suspend fun addSubtask(taskId: Long, title: String): Boolean = taskToggleMutex.withLock {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty()) return@withLock false
+        val existing = dao.getTaskById(taskId) ?: return@withLock false
+        val updatedSubs = existing.parsedSubtasks() + com.example.data.local.TaskSubtask(
+            id = java.util.UUID.randomUUID().toString(),
+            title = cleanTitle,
+            isCompleted = false
+        )
+        val now = System.currentTimeMillis()
+        // Adding an incomplete sub-task re-opens a completed parent task so the invariant holds.
+        val updatedTask = existing.copy(
+            subtasksJson = com.example.data.local.encodeTaskSubtasks(updatedSubs),
+            isCompleted = false,
+            completedAtMillis = null,
+            updatedAtMillis = now
+        )
+        dao.updateTask(updatedTask)
+        onDataMutated()
+        true
     }
 
     suspend fun softDeleteTask(taskId: Long) {
@@ -1006,7 +1141,8 @@ class HabitRepository(
                     repeatEndIsoDate = t.repeatEndEpochDay?.let { LocalDate.ofEpochDay(it).toString() },
                     repeatMaxOccurrences = t.repeatMaxOccurrences,
                     repeatOccurrenceCount = t.repeatOccurrenceCount,
-                    repeatSeriesId = t.repeatSeriesId
+                    repeatSeriesId = t.repeatSeriesId,
+                    subtasksJson = t.subtasksJson
                 )
             },
             preferences = BackupPreferences(
@@ -1254,7 +1390,8 @@ class HabitRepository(
                     repeatEndEpochDay = bt.repeatEndIsoDate?.let { runCatching { LocalDate.parse(it).toEpochDay() }.getOrNull() },
                     repeatMaxOccurrences = bt.repeatMaxOccurrences?.takeIf { it >= 1 },
                     repeatOccurrenceCount = bt.repeatOccurrenceCount.coerceAtLeast(0),
-                    repeatSeriesId = bt.repeatSeriesId
+                    repeatSeriesId = bt.repeatSeriesId,
+                    subtasksJson = bt.subtasksJson
                 )
             }
 

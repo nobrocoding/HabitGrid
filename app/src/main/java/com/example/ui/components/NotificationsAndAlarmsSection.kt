@@ -1,8 +1,12 @@
 package com.example.ui.components
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.os.Build
+import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -45,6 +49,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -78,10 +83,12 @@ private enum class AlertPreviewKind {
 }
 
 private data class InAppBannerPreview(
+    val kind: AlertPreviewKind,
     val title: String,
     val body: String,
     val statusNote: String,
-    val icon: ImageVector
+    val icon: ImageVector,
+    val showOpenSettings: Boolean = false
 )
 
 @Composable
@@ -117,48 +124,101 @@ fun NotificationsAndAlarmsSection(
     val taskStyle = AlertDeliveryStyle.fromName(preferences.taskReminderStyleName)
     val alarmTheme = AlarmVisualTheme.fromName(preferences.alarmVisualThemeName)
 
+    val leadMinutes = preferences.expiryLeadMinutes.coerceIn(15, 180)
+    val expiryLeadShortTitle = when (leadMinutes) {
+        30 -> "30-Min"
+        60 -> "1-Hour"
+        120 -> "2-Hour"
+        else -> "$leadMinutes-Min"
+    }
+    val expiryLeadLabel = when (leadMinutes) {
+        60 -> "1 hour"
+        120 -> "2 hours"
+        else -> "$leadMinutes min"
+    }
+    val expiryAlarmClockLabel = when (leadMinutes) {
+        30 -> "11:30 PM"
+        60 -> "11:00 PM"
+        120 -> "10:00 PM"
+        else -> "$leadMinutes min left"
+    }
+
     var pendingNotificationPreview by remember { mutableStateOf<AlertPreviewKind?>(null) }
     var activeBannerPreview by remember { mutableStateOf<InAppBannerPreview?>(null) }
 
-    fun postNotificationPreviewFor(kind: AlertPreviewKind, statusOverride: String? = null) {
-        val (notifId, title, body, icon) = when (kind) {
-            AlertPreviewKind.EXPIRY -> PreviewPayload(
-                id = StreakExpiryNotifications.PREVIEW_EXPIRY_NOTIFICATION_ID,
-                title = "1 hour left for Morning Run",
-                body = "Your 14-day streak expires soon. Complete Morning Run before midnight to protect it.",
-                icon = Icons.Rounded.NotificationsActive
-            )
-            AlertPreviewKind.HABIT -> PreviewPayload(
-                id = StreakExpiryNotifications.PREVIEW_HABIT_NOTIFICATION_ID,
-                title = "Read 20 Pages · 8:30 AM",
-                body = "Time for your scheduled habit. Keep your 21-day streak rolling!",
-                icon = Icons.Rounded.Alarm
-            )
-            AlertPreviewKind.TASK -> PreviewPayload(
-                id = StreakExpiryNotifications.PREVIEW_TASK_NOTIFICATION_ID,
-                title = "Task due: Buy groceries",
-                body = "Scheduled for 6:00 PM. Tap to open Tasks.",
-                icon = Icons.Rounded.Checklist
-            )
-        }
-        val posted = StreakExpiryNotifications.postPreviewNotification(
-            context = context,
-            notificationId = notifId,
-            title = title,
-            body = body
+    fun previewPayloadFor(kind: AlertPreviewKind): PreviewPayload = when (kind) {
+        AlertPreviewKind.EXPIRY -> PreviewPayload(
+            id = StreakExpiryNotifications.PREVIEW_EXPIRY_NOTIFICATION_ID,
+            title = "$expiryLeadLabel left for Morning Run",
+            body = "Your 14-day streak expires soon. Complete Morning Run before midnight to protect it.",
+            icon = Icons.Rounded.NotificationsActive
         )
-        val note = statusOverride ?: if (posted) {
-            "Posted to notification shade · safe preview"
-        } else {
-            "In-app preview · enable notifications to also post to shade"
+        AlertPreviewKind.HABIT -> PreviewPayload(
+            id = StreakExpiryNotifications.PREVIEW_HABIT_NOTIFICATION_ID,
+            title = "Read 20 Pages · 8:30 AM",
+            body = "Time for your scheduled habit. Keep your 21-day streak rolling!",
+            icon = Icons.Rounded.Alarm
+        )
+        AlertPreviewKind.TASK -> PreviewPayload(
+            id = StreakExpiryNotifications.PREVIEW_TASK_NOTIFICATION_ID,
+            title = "Task due: Buy groceries",
+            body = "Scheduled for 6:00 PM. Tap to open Tasks.",
+            icon = Icons.Rounded.Checklist
+        )
+    }
+
+    fun postNotificationPreviewFor(kind: AlertPreviewKind, statusOverride: String? = null) {
+        val payload = previewPayloadFor(kind)
+        val result = StreakExpiryNotifications.postPreviewNotificationDetailed(
+            context = context,
+            notificationId = payload.id,
+            title = payload.title,
+            body = payload.body
+        )
+        val showSettings = result == StreakExpiryNotifications.PreviewPostResult.APP_NOTIFICATIONS_DISABLED ||
+            result == StreakExpiryNotifications.PreviewPostResult.CHANNEL_DISABLED ||
+            result == StreakExpiryNotifications.PreviewPostResult.PERMISSION_DENIED ||
+            (result == StreakExpiryNotifications.PreviewPostResult.POSTED &&
+                !StreakExpiryNotifications.isPreviewChannelHeadsUp(context))
+        val note = statusOverride ?: when (result) {
+            StreakExpiryNotifications.PreviewPostResult.POSTED -> {
+                if (StreakExpiryNotifications.isPreviewChannelHeadsUp(context)) {
+                    "Posted to notification shade · safe preview"
+                } else {
+                    "Posted silently — Alert Previews channel is set below High importance"
+                }
+            }
+            StreakExpiryNotifications.PreviewPostResult.PERMISSION_DENIED ->
+                "Notifications permission off · showing in-app preview"
+            StreakExpiryNotifications.PreviewPostResult.APP_NOTIFICATIONS_DISABLED ->
+                "App notifications are disabled in system settings · showing in-app preview"
+            StreakExpiryNotifications.PreviewPostResult.CHANNEL_DISABLED ->
+                "Alert Previews channel is muted in system settings · showing in-app preview"
+            StreakExpiryNotifications.PreviewPostResult.FAILED ->
+                "Could not post to shade · showing in-app preview"
         }
         activeBannerPreview = InAppBannerPreview(
-            title = title,
-            body = body,
+            kind = kind,
+            title = payload.title,
+            body = payload.body,
             statusNote = note,
-            icon = icon
+            icon = payload.icon,
+            showOpenSettings = showSettings
         )
-        onMessage(if (posted) "Preview notification posted" else "Showing in-app notification preview")
+        val toastMsg = when (result) {
+            StreakExpiryNotifications.PreviewPostResult.POSTED ->
+                if (StreakExpiryNotifications.isPreviewChannelHeadsUp(context)) {
+                    "Preview notification posted"
+                } else {
+                    "Preview posted silently (check channel settings)"
+                }
+            StreakExpiryNotifications.PreviewPostResult.APP_NOTIFICATIONS_DISABLED ->
+                "Enable app notifications in Settings to post preview"
+            StreakExpiryNotifications.PreviewPostResult.CHANNEL_DISABLED ->
+                "Enable the Alert Previews channel in Settings"
+            else -> "Showing in-app notification preview"
+        }
+        onMessage(toastMsg)
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -183,14 +243,13 @@ fun NotificationsAndAlarmsSection(
         runCatching {
             when {
                 style == AlertDeliveryStyle.ALARM -> {
-                    activeBannerPreview = null
-                    when (kind) {
+                    val launched = when (kind) {
                         AlertPreviewKind.EXPIRY -> launchPreviewAlarm(
                             context = context,
                             title = "Morning Run",
                             iconKey = "directions_run",
                             streak = 14,
-                            scheduledLabel = "11:00 PM",
+                            scheduledLabel = expiryAlarmClockLabel,
                             previewLabel = "EXPIRY PREVIEW"
                         )
                         AlertPreviewKind.HABIT -> launchPreviewAlarm(
@@ -210,38 +269,37 @@ fun NotificationsAndAlarmsSection(
                             previewLabel = "TASK ALARM PREVIEW"
                         )
                     }
+                    if (launched) {
+                        activeBannerPreview = null
+                    } else {
+                        val payload = previewPayloadFor(kind)
+                        activeBannerPreview = InAppBannerPreview(
+                            kind = kind,
+                            title = payload.title,
+                            body = payload.body,
+                            statusNote = "Could not open full-screen alarm preview · showing in-app fallback",
+                            icon = payload.icon
+                        )
+                        onMessage("Unable to open alarm preview screen")
+                    }
                 }
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                     !StreakExpiryNotifications.hasNotificationPermission(context) -> {
                     pendingNotificationPreview = kind
-                    val (previewTitle, previewBody, previewIcon) = when (kind) {
-                        AlertPreviewKind.EXPIRY -> Triple(
-                            "1 hour left for Morning Run",
-                            "Your 14-day streak expires soon. Complete Morning Run before midnight to protect it.",
-                            Icons.Rounded.NotificationsActive
-                        )
-                        AlertPreviewKind.HABIT -> Triple(
-                            "Read 20 Pages · 8:30 AM",
-                            "Time for your scheduled habit. Keep your 21-day streak rolling!",
-                            Icons.Rounded.Alarm
-                        )
-                        AlertPreviewKind.TASK -> Triple(
-                            "Task due: Buy groceries",
-                            "Scheduled for 6:00 PM. Tap to open Tasks.",
-                            Icons.Rounded.Checklist
-                        )
-                    }
-                    // Always give instant visible feedback even before the user responds to the permission prompt
+                    val payload = previewPayloadFor(kind)
                     activeBannerPreview = InAppBannerPreview(
-                        title = previewTitle,
-                        body = previewBody,
+                        kind = kind,
+                        title = payload.title,
+                        body = payload.body,
                         statusNote = if (style == AlertDeliveryStyle.OFF) {
                             "Currently Off · allow notifications to test shade preview"
                         } else {
                             "Allow notifications to also show this in your shade"
                         },
-                        icon = previewIcon
+                        icon = payload.icon,
+                        showOpenSettings = true
                     )
+                    onMessage("Showing in-app preview · allow notifications for shade")
                     runCatching {
                         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
@@ -294,7 +352,7 @@ fun NotificationsAndAlarmsSection(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     AlertPreviewRowCard(
                         icon = Icons.Rounded.NotificationsActive,
-                        title = "1-Hour Streak Expiry Alert",
+                        title = "$expiryLeadShortTitle Streak Expiry Alert",
                         modeLabel = when (expiryStyle) {
                             AlertDeliveryStyle.NOTIFICATION -> "Notification"
                             AlertDeliveryStyle.ALARM -> "Alarm Pop-Up"
@@ -308,6 +366,22 @@ fun NotificationsAndAlarmsSection(
                         testTag = "preview_expiry_alert_button",
                         onPreviewClick = { triggerPreview(AlertPreviewKind.EXPIRY, expiryStyle) }
                     )
+
+                    AnimatedVisibility(
+                        visible = activeBannerPreview?.kind == AlertPreviewKind.EXPIRY,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        activeBannerPreview?.takeIf { it.kind == AlertPreviewKind.EXPIRY }?.let { banner ->
+                            InAppNotificationPreviewBanner(
+                                preview = banner,
+                                isDark = isDark,
+                                highContrast = highContrast,
+                                onOpenSettings = { openNotificationSettings(context) },
+                                onDismiss = { activeBannerPreview = null }
+                            )
+                        }
+                    }
 
                     AlertPreviewRowCard(
                         icon = Icons.Rounded.Alarm,
@@ -326,6 +400,22 @@ fun NotificationsAndAlarmsSection(
                         onPreviewClick = { triggerPreview(AlertPreviewKind.HABIT, habitStyle) }
                     )
 
+                    AnimatedVisibility(
+                        visible = activeBannerPreview?.kind == AlertPreviewKind.HABIT,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        activeBannerPreview?.takeIf { it.kind == AlertPreviewKind.HABIT }?.let { banner ->
+                            InAppNotificationPreviewBanner(
+                                preview = banner,
+                                isDark = isDark,
+                                highContrast = highContrast,
+                                onOpenSettings = { openNotificationSettings(context) },
+                                onDismiss = { activeBannerPreview = null }
+                            )
+                        }
+                    }
+
                     AlertPreviewRowCard(
                         icon = Icons.Rounded.Checklist,
                         title = "Task Reminder",
@@ -342,21 +432,21 @@ fun NotificationsAndAlarmsSection(
                         testTag = "preview_task_reminder_button",
                         onPreviewClick = { triggerPreview(AlertPreviewKind.TASK, taskStyle) }
                     )
-                }
 
-                // Inline frosted notification banner preview (always visible feedback on tap)
-                AnimatedVisibility(
-                    visible = activeBannerPreview != null,
-                    enter = fadeIn() + expandVertically(),
-                    exit = fadeOut() + shrinkVertically()
-                ) {
-                    activeBannerPreview?.let { banner ->
-                        InAppNotificationPreviewBanner(
-                            preview = banner,
-                            isDark = isDark,
-                            highContrast = highContrast,
-                            onDismiss = { activeBannerPreview = null }
-                        )
+                    AnimatedVisibility(
+                        visible = activeBannerPreview?.kind == AlertPreviewKind.TASK,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        activeBannerPreview?.takeIf { it.kind == AlertPreviewKind.TASK }?.let { banner ->
+                            InAppNotificationPreviewBanner(
+                                preview = banner,
+                                isDark = isDark,
+                                highContrast = highContrast,
+                                onOpenSettings = { openNotificationSettings(context) },
+                                onDismiss = { activeBannerPreview = null }
+                            )
+                        }
                     }
                 }
 
@@ -645,6 +735,7 @@ private fun InAppNotificationPreviewBanner(
     preview: InAppBannerPreview,
     isDark: Boolean,
     highContrast: Boolean,
+    onOpenSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -720,6 +811,20 @@ private fun InAppNotificationPreviewBanner(
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                     color = scheme.onSurfaceVariant
                 )
+                if (preview.showOpenSettings) {
+                    TextButton(
+                        onClick = onOpenSettings,
+                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("open_notification_settings_button")
+                    ) {
+                        Text(
+                            text = "Open Notification Settings",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
+                }
             }
             IconButton(
                 onClick = onDismiss,
@@ -829,6 +934,34 @@ private fun CompactSimpleSwitch(
     }
 }
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+private fun openNotificationSettings(context: Context) {
+    runCatching {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            if (context.findActivity() == null) {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+        }
+        context.startActivity(intent)
+    }.onFailure {
+        runCatching {
+            val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = android.net.Uri.fromParts("package", context.packageName, null)
+                if (context.findActivity() == null) {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+            }
+            context.startActivity(fallback)
+        }
+    }
+}
+
 private fun launchPreviewAlarm(
     context: Context,
     title: String,
@@ -836,9 +969,10 @@ private fun launchPreviewAlarm(
     streak: Int,
     scheduledLabel: String,
     previewLabel: String
-) {
+): Boolean {
+    val hostActivity = context.findActivity()
     val intent = HabitAlarmActivity.createIntent(
-        context = context,
+        context = hostActivity ?: context,
         habitId = 0L,
         habitName = title,
         iconKey = iconKey,
@@ -847,6 +981,13 @@ private fun launchPreviewAlarm(
         scheduledLabel = scheduledLabel,
         isPreview = true,
         previewLabel = previewLabel
-    )
-    runCatching { context.startActivity(intent) }
+    ).apply {
+        if (hostActivity != null) {
+            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+    }
+    return runCatching {
+        (hostActivity ?: context).startActivity(intent)
+        true
+    }.getOrDefault(false)
 }

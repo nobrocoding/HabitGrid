@@ -238,6 +238,16 @@ interface HabitDao {
     @Update
     suspend fun updateTaskList(list: TaskListEntity)
 
+    @Query("DELETE FROM task_lists WHERE id = :id")
+    suspend fun deleteTaskListById(id: Long)
+
+    @Query("UPDATE tasks SET listId = :targetListId, updatedAtMillis = :updatedAt WHERE listId = :sourceListId")
+    suspend fun moveTasksToList(
+        sourceListId: Long,
+        targetListId: Long,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
     @Query("DELETE FROM task_lists")
     suspend fun deleteAllTaskLists()
 

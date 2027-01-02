@@ -12,7 +12,9 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -24,11 +26,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.dp
+import com.example.haptics.HapticsEngine
+import com.example.haptics.LocalHapticSettings
+import kotlin.math.abs
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -243,6 +254,7 @@ class MainActivity : FragmentActivity() {
             var editingTask by remember { mutableStateOf<TaskEntity?>(null) }
             var taskInitialDueEpoch by remember { mutableStateOf<Long?>(LocalDate.now().toEpochDay()) }
             var taskInitialDueMinutes by remember { mutableStateOf<Int?>(null) }
+            var taskInitialListId by remember { mutableStateOf<Long?>(null) }
             var taskInitialTitle by remember { mutableStateOf("") }
             var taskInitialNotes by remember { mutableStateOf("") }
             var showEditorSheet by remember { mutableStateOf(false) }
@@ -496,6 +508,19 @@ class MainActivity : FragmentActivity() {
             }
 
             LaunchedEffect(Unit) {
+                viewModel.taskDeletedUndoEvents.collect { taskId ->
+                    val result = snackbarHostState.showSnackbar(
+                        message = "Task deleted",
+                        actionLabel = "Undo",
+                        duration = SnackbarDuration.Short
+                    )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        viewModel.restoreTask(taskId)
+                    }
+                }
+            }
+
+            LaunchedEffect(Unit) {
                 viewModel.timeOfDayAutoSortPromptEvents.collect { count ->
                     val label = if (count == 1) "1 habit has" else "$count habits have"
                     val result = snackbarHostState.showSnackbar(
@@ -687,6 +712,14 @@ class MainActivity : FragmentActivity() {
                                 activeTab = AppTab.HABITS
                             }
 
+                            val paneSwipeScope = rememberCoroutineScope()
+                            val paneSwipeOffset = remember { Animatable(0f) }
+                            val paneDensity = LocalDensity.current
+                            val paneHaptics = LocalHapticSettings.current
+                            val paneSwitchThresholdPx = with(paneDensity) { 64.dp.toPx() }
+                            val paneVelocityThresholdPx = with(paneDensity) { 550.dp.toPx() }
+                            val paneMaxNudgePx = with(paneDensity) { 28.dp.toPx() }
+
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -697,6 +730,67 @@ class MainActivity : FragmentActivity() {
                                         .fillMaxSize()
                                         .background(MaterialTheme.colorScheme.background)
                                         .liquidGlassSource(dockBackdrop)
+                                        .pointerInput(preferences.tasksFeatureEnabled, activeTab) {
+                                            if (!preferences.tasksFeatureEnabled) return@pointerInput
+                                            var totalDx = 0f
+                                            var velocityTracker = VelocityTracker()
+                                            var crossed = false
+                                            detectHorizontalDragGestures(
+                                                onDragStart = {
+                                                    totalDx = 0f
+                                                    crossed = false
+                                                    velocityTracker = VelocityTracker()
+                                                },
+                                                onDragEnd = {
+                                                    val vx = velocityTracker.calculateVelocity().x
+                                                    val dx = totalDx
+                                                    val targetTab = when (activeTab) {
+                                                        AppTab.HABITS ->
+                                                            if (dx <= -paneSwitchThresholdPx || (dx < -paneSwitchThresholdPx * 0.35f && vx <= -paneVelocityThresholdPx)) {
+                                                                AppTab.TASKS
+                                                            } else null
+                                                        AppTab.TASKS ->
+                                                            if (dx >= paneSwitchThresholdPx || (dx > paneSwitchThresholdPx * 0.35f && vx >= paneVelocityThresholdPx)) {
+                                                                AppTab.HABITS
+                                                            } else null
+                                                    }
+                                                    totalDx = 0f
+                                                    crossed = false
+                                                    if (targetTab != null) {
+                                                        HapticsEngine.playTick(this@MainActivity, view, paneHaptics)
+                                                        activeTab = targetTab
+                                                        paneSwipeScope.launch { paneSwipeOffset.snapTo(0f) }
+                                                    } else {
+                                                        paneSwipeScope.launch { paneSwipeOffset.animateTo(0f, MotionTokens.bouncyFloat) }
+                                                    }
+                                                },
+                                                onDragCancel = {
+                                                    totalDx = 0f
+                                                    crossed = false
+                                                    paneSwipeScope.launch { paneSwipeOffset.animateTo(0f, MotionTokens.bouncyFloat) }
+                                                },
+                                                onHorizontalDrag = { change, dragAmount ->
+                                                    val candidate = totalDx + dragAmount
+                                                    val isValidDirection = when (activeTab) {
+                                                        AppTab.HABITS -> candidate < 0f
+                                                        AppTab.TASKS -> candidate > 0f
+                                                    }
+                                                    if (!isValidDirection) return@detectHorizontalDragGestures
+                                                    change.consume()
+                                                    totalDx = candidate
+                                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                                    val nowCrossed = abs(totalDx) >= paneSwitchThresholdPx
+                                                    if (nowCrossed && !crossed) {
+                                                        crossed = true
+                                                        HapticsEngine.playTick(this@MainActivity, view, paneHaptics)
+                                                    } else if (!nowCrossed && crossed) {
+                                                        crossed = false
+                                                    }
+                                                    val damped = (totalDx * 0.22f).coerceIn(-paneMaxNudgePx, paneMaxNudgePx)
+                                                    paneSwipeScope.launch { paneSwipeOffset.snapTo(damped) }
+                                                }
+                                            )
+                                        }
                                 ) {
                                     AnimatedContent(
                                         targetState = activeTab,
@@ -715,6 +809,7 @@ class MainActivity : FragmentActivity() {
                                         },
                                         modifier = Modifier
                                             .fillMaxSize()
+                                            .graphicsLayer { translationX = paneSwipeOffset.value }
                                             .background(MaterialTheme.colorScheme.background)
                                             .clipToBounds(),
                                         label = "main_tab_switch"
@@ -795,13 +890,28 @@ class MainActivity : FragmentActivity() {
                                                 onEditTask = { task ->
                                                     editingTask = task
                                                     taskInitialDueEpoch = task.dueEpochDay
+                                                    taskInitialListId = task.listId
                                                     showTaskEditorSheet = true
                                                 },
                                                 onQuickAddTaskForDate = { epoch ->
                                                     editingTask = null
                                                     taskInitialDueEpoch = epoch
+                                                    taskInitialListId = null
                                                     showTaskEditorSheet = true
                                                 },
+                                                onQuickAddTaskForGroup = { groupListId ->
+                                                    editingTask = null
+                                                    taskInitialDueEpoch = dashboardState.today.toEpochDay()
+                                                    taskInitialListId = groupListId
+                                                    showTaskEditorSheet = true
+                                                },
+                                                onDeleteTask = viewModel::deleteTaskWithUndo,
+                                                onToggleSubtask = viewModel::toggleSubtaskCompleted,
+                                                onAddSubtask = viewModel::addSubtaskToTask,
+                                                onSaveTaskGroup = { name, colorArgb, existingId ->
+                                                    viewModel.saveTaskGroup(name, colorArgb, existingId)
+                                                },
+                                                onDeleteTaskGroup = viewModel::deleteTaskGroup,
                                                 hapticsEnabled = preferences.hapticsEnabled,
                                                 weekStartDay = preferences.weekStartDay.dayOfWeek
                                             )
@@ -825,6 +935,7 @@ class MainActivity : FragmentActivity() {
                                                 AppTab.TASKS -> {
                                                     editingTask = null
                                                     taskInitialDueEpoch = dashboardState.today.toEpochDay()
+                                                    taskInitialListId = null
                                                     showTaskEditorSheet = true
                                                 }
                                             }
@@ -1432,6 +1543,7 @@ class MainActivity : FragmentActivity() {
                         today = dashboardState.today,
                         initialDueEpochDay = taskInitialDueEpoch,
                         initialDueMinutes = taskInitialDueMinutes,
+                        initialListId = taskInitialListId,
                         initialTitle = taskInitialTitle,
                         initialNotes = taskInitialNotes,
                         initialHidden = creatingHiddenTask,
@@ -1441,11 +1553,15 @@ class MainActivity : FragmentActivity() {
                             taskInitialTitle = ""
                             taskInitialNotes = ""
                             taskInitialDueMinutes = null
+                            taskInitialListId = null
                             creatingHiddenTask = false
                         },
                         onSave = viewModel::saveTask,
                         onDelete = viewModel::deleteTask,
                         onToggleHidden = viewModel::setTaskHidden,
+                        onCreateGroup = { name, colorArgb, onCreated ->
+                            viewModel.saveTaskGroup(name, colorArgb, existingId = 0L, onCreated = onCreated)
+                        },
                         weekStartDay = preferences.weekStartDay.dayOfWeek
                     )
                 }

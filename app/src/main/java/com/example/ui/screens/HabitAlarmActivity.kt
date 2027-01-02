@@ -125,24 +125,71 @@ enum class AlarmQuadrant {
 
 class HabitAlarmActivity : ComponentActivity() {
 
+    private data class AlarmPayload(
+        val habitId: Long,
+        val habitName: String,
+        val iconKey: String,
+        val colorArgb: Long,
+        val streak: Int,
+        val scheduledLabel: String,
+        val isPreview: Boolean,
+        val previewLabel: String
+    )
+
     private var ringtone: Ringtone? = null
     private var vibrator: Vibrator? = null
     private var audioModeLabel: String = "Ring"
     private var ringerMode: Int = AudioManager.RINGER_MODE_NORMAL
+    private val payloadState = mutableStateOf(
+        AlarmPayload(
+            habitId = -1L,
+            habitName = "Habit Reminder",
+            iconKey = "fitness_center",
+            colorArgb = 0xFF2E7D52L,
+            streak = 0,
+            scheduledLabel = "Now",
+            isPreview = false,
+            previewLabel = "PREVIEW"
+        )
+    )
+
+    private fun extractPayload(src: Intent): AlarmPayload = AlarmPayload(
+        habitId = src.getLongExtra(EXTRA_HABIT_ID, -1L),
+        habitName = src.getStringExtra(EXTRA_HABIT_NAME) ?: "Habit Reminder",
+        iconKey = src.getStringExtra(EXTRA_ICON_KEY) ?: "fitness_center",
+        colorArgb = src.getLongExtra(EXTRA_COLOR_ARGB, 0xFF2E7D52L),
+        streak = src.getIntExtra(EXTRA_STREAK, 0),
+        scheduledLabel = src.getStringExtra(EXTRA_SCHEDULED_LABEL) ?: "Now",
+        isPreview = src.getBooleanExtra(EXTRA_IS_PREVIEW, false),
+        previewLabel = src.getStringExtra(EXTRA_PREVIEW_LABEL) ?: "PREVIEW"
+    )
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val updated = extractPayload(intent)
+        payloadState.value = updated
+        stopAlarmFeedback()
+        if (!updated.isPreview) {
+            val container = AppContainer.get(applicationContext)
+            lifecycleScope.launch {
+                val p = runCatching { container.preferencesRepository.getPreferences() }.getOrNull()
+                startAlarmFeedback(
+                    ringerMode,
+                    ringInSilent = p?.ringAlarmInSilentMode ?: false,
+                    vibrateEnabled = p?.vibrateWithAlarm ?: true
+                )
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         configureLockScreenFlags()
 
-        val habitId = intent.getLongExtra(EXTRA_HABIT_ID, -1L)
-        val habitName = intent.getStringExtra(EXTRA_HABIT_NAME) ?: "Habit Reminder"
-        val iconKey = intent.getStringExtra(EXTRA_ICON_KEY) ?: "fitness_center"
-        val colorArgb = intent.getLongExtra(EXTRA_COLOR_ARGB, 0xFF2E7D52L)
-        val streak = intent.getIntExtra(EXTRA_STREAK, 0)
-        val scheduledLabel = intent.getStringExtra(EXTRA_SCHEDULED_LABEL) ?: "Now"
-        val isPreview = intent.getBooleanExtra(EXTRA_IS_PREVIEW, false)
-        val previewLabel = intent.getStringExtra(EXTRA_PREVIEW_LABEL) ?: "PREVIEW"
+        val initialPayload = extractPayload(intent)
+        payloadState.value = initialPayload
 
         val audioManager = getSystemService(AudioManager::class.java)
         ringerMode = audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
@@ -154,7 +201,7 @@ class HabitAlarmActivity : ComponentActivity() {
 
         val container = AppContainer.get(applicationContext)
 
-        if (!isPreview) {
+        if (!initialPayload.isPreview) {
             lifecycleScope.launch {
                 val p = runCatching { container.preferencesRepository.getPreferences() }.getOrNull()
                 val ringInSilent = p?.ringAlarmInSilentMode ?: false
@@ -164,6 +211,7 @@ class HabitAlarmActivity : ComponentActivity() {
         }
 
         setContent {
+            val payload by payloadState
             val prefs by container.preferencesRepository.preferencesFlow.collectAsStateWithLifecycle(
                 initialValue = com.example.data.local.UserPreferences()
             )
@@ -175,15 +223,15 @@ class HabitAlarmActivity : ComponentActivity() {
                 highContrast = prefs.highContrastEnabled
             ) {
                 HabitAlarmScreen(
-                    habitName = habitName,
-                    iconKey = iconKey,
-                    accentColor = Color(colorArgb),
-                    streak = streak,
-                    scheduledLabel = scheduledLabel,
+                    habitName = payload.habitName,
+                    iconKey = payload.iconKey,
+                    accentColor = Color(payload.colorArgb),
+                    streak = payload.streak,
+                    scheduledLabel = payload.scheduledLabel,
                     ringerMode = ringerMode,
                     audioModeLabel = audioModeLabel,
-                    isPreview = isPreview,
-                    previewLabel = previewLabel,
+                    isPreview = payload.isPreview,
+                    previewLabel = payload.previewLabel,
                     visualTheme = visualTheme,
                     showStreak = prefs.alarmShowStreak,
                     showCoinProgress = prefs.alarmShowReviveCoinProgress,
@@ -192,10 +240,10 @@ class HabitAlarmActivity : ComponentActivity() {
                     defaultSnoozeMinutes = prefs.alarmSnoozeMinutes,
                     onCompleteHabit = {
                         stopAlarmFeedback()
-                        HabitReminderScheduler.dismissNotification(applicationContext, habitId)
-                        if (!isPreview && habitId > 0L) {
+                        HabitReminderScheduler.dismissNotification(applicationContext, payload.habitId)
+                        if (!payload.isPreview && payload.habitId > 0L) {
                             lifecycleScope.launch {
-                                container.habitRepository.markCompletedToday(habitId)
+                                container.habitRepository.markCompletedToday(payload.habitId)
                                 finish()
                             }
                         } else {
@@ -204,23 +252,23 @@ class HabitAlarmActivity : ComponentActivity() {
                     },
                     onRemindLater = { minutes ->
                         stopAlarmFeedback()
-                        HabitReminderScheduler.dismissNotification(applicationContext, habitId)
-                        if (!isPreview && habitId > 0L) {
-                            HabitReminderScheduler.scheduleSnooze(applicationContext, habitId, minutes)
+                        HabitReminderScheduler.dismissNotification(applicationContext, payload.habitId)
+                        if (!payload.isPreview && payload.habitId > 0L) {
+                            HabitReminderScheduler.scheduleSnooze(applicationContext, payload.habitId, minutes)
                         }
                         finish()
                     },
                     onSnooze = { minutes ->
                         stopAlarmFeedback()
-                        HabitReminderScheduler.dismissNotification(applicationContext, habitId)
-                        if (!isPreview && habitId > 0L) {
-                            HabitReminderScheduler.scheduleSnooze(applicationContext, habitId, minutes)
+                        HabitReminderScheduler.dismissNotification(applicationContext, payload.habitId)
+                        if (!payload.isPreview && payload.habitId > 0L) {
+                            HabitReminderScheduler.scheduleSnooze(applicationContext, payload.habitId, minutes)
                         }
                         finish()
                     },
                     onSkipConfirmed = {
                         stopAlarmFeedback()
-                        HabitReminderScheduler.dismissNotification(applicationContext, habitId)
+                        HabitReminderScheduler.dismissNotification(applicationContext, payload.habitId)
                         finish()
                     }
                 )

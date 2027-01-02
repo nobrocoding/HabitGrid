@@ -131,6 +131,9 @@ class HabitViewModel(
     private val _snackbarEvents = MutableSharedFlow<String>()
     val snackbarEvents = _snackbarEvents.asSharedFlow()
 
+    private val _taskDeletedUndoEvents = MutableSharedFlow<Long>()
+    val taskDeletedUndoEvents = _taskDeletedUndoEvents.asSharedFlow()
+
     private val _timeOfDayAutoSortPromptEvents = MutableSharedFlow<Int>()
     val timeOfDayAutoSortPromptEvents = _timeOfDayAutoSortPromptEvents.asSharedFlow()
 
@@ -1207,6 +1210,60 @@ class HabitViewModel(
         }
     }
 
+    fun saveTaskGroup(
+        name: String,
+        colorArgb: Long,
+        existingId: Long = 0L,
+        onCreated: ((Long) -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            val currentLists = taskLists.value
+            val existing = if (existingId > 0L) currentLists.firstOrNull { it.id == existingId } else null
+            val list = existing?.copy(
+                name = name.trim().ifBlank { existing.name },
+                colorArgb = colorArgb
+            ) ?: TaskListEntity(
+                name = name.trim().ifBlank { "New Group" },
+                colorArgb = colorArgb,
+                isDefault = false,
+                sortOrder = currentLists.size
+            )
+            val savedId = repository.upsertTaskList(list)
+            _snackbarEvents.emit(if (existing == null) "Group created" else "Group updated")
+            onCreated?.invoke(savedId)
+        }
+    }
+
+    fun deleteTaskGroup(listId: Long) {
+        viewModelScope.launch {
+            val deleted = repository.deleteTaskList(listId)
+            if (deleted) {
+                _snackbarEvents.emit("Group deleted · Tasks moved to My Tasks")
+            }
+        }
+    }
+
+    fun toggleSubtaskCompleted(taskId: Long, subtaskId: String) {
+        viewModelScope.launch {
+            val result = repository.toggleSubtaskCompleted(taskId, subtaskId) ?: return@launch
+            if (result.isCompleted && result.remainingSubtasks == 0) {
+                val nextDate = result.spawnedNextTask?.dueLocalDate()
+                if (nextDate != null) {
+                    val label = com.example.domain.PlanAndTasksDomain.formatShortDate(nextDate)
+                    _snackbarEvents.emit("All sub-tasks done · Next: $label")
+                } else {
+                    _snackbarEvents.emit("All sub-tasks done · Task completed!")
+                }
+            }
+        }
+    }
+
+    fun addSubtaskToTask(taskId: Long, title: String) {
+        viewModelScope.launch {
+            repository.addSubtask(taskId, title)
+        }
+    }
+
     suspend fun createQuickTask(
         title: String,
         notes: String = "",
@@ -1389,6 +1446,12 @@ class HabitViewModel(
     fun toggleTaskCompleted(taskId: Long) {
         viewModelScope.launch {
             val result = repository.toggleTaskCompletedWithRecurrence(taskId) ?: return@launch
+            if (result.blockedBySubtasks) {
+                val count = result.remainingSubtasks
+                val noun = if (count == 1) "sub-task" else "sub-tasks"
+                _snackbarEvents.emit("Complete $count remaining $noun first")
+                return@launch
+            }
             if (result.isCompleted) {
                 val nextDate = result.spawnedNextTask?.dueLocalDate()
                 if (nextDate != null) {
@@ -1405,6 +1468,20 @@ class HabitViewModel(
         viewModelScope.launch {
             repository.softDeleteTask(taskId)
             _snackbarEvents.emit("Task deleted")
+        }
+    }
+
+    fun deleteTaskWithUndo(taskId: Long) {
+        viewModelScope.launch {
+            repository.softDeleteTask(taskId)
+            _taskDeletedUndoEvents.emit(taskId)
+        }
+    }
+
+    fun restoreTask(taskId: Long) {
+        viewModelScope.launch {
+            repository.restoreTask(taskId)
+            _snackbarEvents.emit("Task restored")
         }
     }
 

@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -12,6 +13,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +45,7 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,7 +54,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import com.example.haptics.HapticsEngine
 import com.example.haptics.LocalHapticSettings
@@ -67,6 +72,7 @@ import com.example.ui.theme.LocalHighContrast
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.MotionTokens
 import com.example.ui.theme.pressBounce
+import kotlinx.coroutines.launch
 
 enum class AppTab(
     val label: String,
@@ -109,7 +115,12 @@ fun FloatingBottomNavigationOverlay(
     val scheme = MaterialTheme.colorScheme
     val view = LocalView.current
     val context = LocalContext.current
+    val density = LocalDensity.current
     val hapticSettings = LocalHapticSettings.current
+    val dockScope = rememberCoroutineScope()
+    val pillNudge = remember { Animatable(0f) }
+    val dockSwitchThresholdPx = with(density) { 24.dp.toPx() }
+    val dockMaxNudgePx = with(density) { 8.dp.toPx() }
 
     val barHeight = 60.dp
     val capsulePadding = 6.dp
@@ -187,6 +198,41 @@ fun FloatingBottomNavigationOverlay(
                 shadowElevation = 12.dp,
                 modifier = Modifier
                     .height(barHeight)
+                    .pointerInput(activeTab) {
+                        var totalDrag = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { totalDrag = 0f },
+                            onDragEnd = {
+                                val targetTab = when {
+                                    totalDrag >= dockSwitchThresholdPx && activeTab == AppTab.HABITS -> AppTab.TASKS
+                                    totalDrag <= -dockSwitchThresholdPx && activeTab == AppTab.TASKS -> AppTab.HABITS
+                                    else -> null
+                                }
+                                if (targetTab != null) {
+                                    HapticsEngine.playTick(context, view, hapticSettings)
+                                    onSelectTab(targetTab)
+                                }
+                                totalDrag = 0f
+                                dockScope.launch {
+                                    pillNudge.animateTo(0f, MotionTokens.bouncyFloat)
+                                }
+                            },
+                            onDragCancel = {
+                                totalDrag = 0f
+                                dockScope.launch {
+                                    pillNudge.animateTo(0f, MotionTokens.bouncyFloat)
+                                }
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                totalDrag += dragAmount
+                                val clampedNudge = (totalDrag * 0.18f).coerceIn(-dockMaxNudgePx, dockMaxNudgePx)
+                                dockScope.launch {
+                                    pillNudge.snapTo(clampedNudge)
+                                }
+                            }
+                        )
+                    }
                     .testTag("floating_bottom_nav_capsule")
             ) {
                 Box(
@@ -200,6 +246,7 @@ fun FloatingBottomNavigationOverlay(
                             .offset(x = targetPillOffset)
                             .width(targetPillWidth)
                             .fillMaxHeight()
+                            .graphicsLayer { translationX = pillNudge.value }
                             .clip(CircleShape)
                             .background(activePillTint)
                     )

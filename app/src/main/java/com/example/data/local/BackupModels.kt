@@ -147,5 +147,6 @@ data class BackupTask(
     val repeatEndIsoDate: String? = null,
     val repeatMaxOccurrences: Int? = null,
     val repeatOccurrenceCount: Int = 0,
-    val repeatSeriesId: Long? = null
+    val repeatSeriesId: Long? = null,
+    val subtasksJson: String = "[]"
 )
